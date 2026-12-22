@@ -88,6 +88,12 @@ jobs:
           cargo install cargo-packager --version 0.11.8 --locked
           if [[ "$RUNNER_OS" == Linux ]]; then
             cargo install cargo-generate-rpm --version 0.21.1 --locked
+            # The packager would make this file executable for its owner only, which appimagetool
+            # refuses. It keeps one that is already there.
+            tools=~/.cache/.cargo-packager/AppImage file=AppRun-$(uname -m)
+            curl -fsSL --retry 3 --create-dirs -o "$tools/$file" \
+              "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/$file"
+            chmod 755 "$tools/$file"
           fi
 
       - name: Package
