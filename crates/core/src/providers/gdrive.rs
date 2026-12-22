@@ -89,7 +89,10 @@ async fn connect(c: Connect) -> Result<Arc<dyn Provider>> {
 pub async fn open(c: Connect, urls: Urls) -> Result<Arc<dyn Provider>> {
     let v = &c.values;
     let (client_id, client_secret) = match (v.get("client_id"), BUILTIN) {
-        ("", (Some(id), secret)) => (id.to_string(), secret.unwrap_or("").to_string()),
+        // CI sets the variables to nothing when the repository has no such secrets.
+        ("", (Some(id), secret)) if !id.is_empty() => {
+            (id.to_string(), secret.unwrap_or("").to_string())
+        }
         ("", _) => bail!("OAuth client ID is required"),
         (id, _) => (id.to_string(), v.get("client_secret").to_string()),
     };
