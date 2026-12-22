@@ -57,6 +57,7 @@ winresource = "0.1"
 product-name = "Drive"
 identifier = "com.iagapie.drive"
 category = "Utility"
+long-description = "Browse, copy and change files on S3, Google Drive, FTP, SFTP and SSH servers, also through an SSH tunnel."
 copyright = "Copyright © 2026 Igor Agapie"
 publisher = "Igor Agapie"
 out-dir = "../../dist"
@@ -71,6 +72,7 @@ minimum-system-version = "12.0"
 
 [package.metadata.packager.deb]
 section = "utils"
+desktop-template = "../../assets/drive.desktop"
 # Most of these are loaded while running, so nothing else would name them.
 depends = [
     "libc6",
@@ -95,7 +97,7 @@ license = "MIT"
 summary = "A file manager for S3, Google Drive, FTP, SFTP and SSH"
 assets = [
     { source = "target/release/drive", dest = "/usr/bin/drive", mode = "755" },
-    { source = "assets/com.iagapie.drive.desktop", dest = "/usr/share/applications/com.iagapie.drive.desktop", mode = "644" },
+    { source = "assets/drive.desktop", dest = "/usr/share/applications/drive.desktop", mode = "644" },
     { source = "assets/128.png", dest = "/usr/share/icons/hicolor/128x128/apps/drive.png", mode = "644" },
     { source = "assets/512.png", dest = "/usr/share/icons/hicolor/512x512/apps/drive.png", mode = "644" },
 ]

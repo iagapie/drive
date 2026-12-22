@@ -96,7 +96,8 @@ fn start(cx: &mut App) -> anyhow::Result<()> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(720.), px(440.))),
-        app_id: Some("com.iagapie.drive".into()),
+        // The name of the .desktop file: that is where Linux finds the icon.
+        app_id: Some("drive".into()),
         ..TitleBar::window_options()
     };
     let opened = cx.open_window(options, |window, cx| {

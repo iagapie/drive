@@ -6,4 +6,4 @@ Exec=drive
 Icon=drive
 Terminal=false
 Categories=Utility;FileManager;
-StartupWMClass=com.iagapie.drive
+StartupWMClass=drive
