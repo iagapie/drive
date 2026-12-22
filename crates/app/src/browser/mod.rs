@@ -17,7 +17,7 @@ use drive_core::{Entry, Provider, provider, providers::local, transfer::Target};
 use futures::FutureExt;
 use gpui::{
     App, ClickEvent, ClipboardEntry, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
-    Global, Modifiers, ScrollHandle, ScrollStrategy, SharedString, Subscription, Task,
+    Global, Modifiers, RenderImage, ScrollHandle, ScrollStrategy, SharedString, Subscription, Task,
     UniformListScrollHandle, Window, actions,
 };
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,7 @@ use crate::{
     dialogs, open_with, properties, runtime,
     settings::Settings,
     sort::{Key, Sort},
+    thumbnails,
     transfers::{self, changed, hub, toast, toast_error},
     ui::Look,
 };
@@ -150,6 +151,10 @@ pub struct Browser {
     right_on_row: bool,
     /// How wide the view is; set while drawing.
     width: f32,
+    /// Pictures of the image files that were drawn, by [`thumbnails::key`].
+    pictures: HashMap<u64, Picture>,
+    /// The ones the last drawing asked for.
+    drawn: HashSet<u64>,
     /// How many icons fit next to each other.
     across: usize,
     /// Local copies for dragging out, of these entries.
@@ -159,6 +164,16 @@ pub struct Browser {
     columns_scroll: ScrollHandle,
     table_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
+}
+
+enum Picture {
+    /// Its turn comes when others are loaded.
+    Waiting,
+    Loading {
+        _work: Task<()>,
+    },
+    Ready(Arc<RenderImage>),
+    Failed,
 }
 
 enum Staged {
@@ -206,6 +221,7 @@ impl Browser {
                     this.refresh(cx);
                 }
             }),
+            cx.on_release(|this, cx| this.keep_pictures(|_, _| false, cx)),
         ];
         let mut this = Self {
             source,
@@ -225,6 +241,8 @@ impl Browser {
             pressed_selected: false,
             right_on_row: false,
             width: 0.,
+            pictures: HashMap::new(),
+            drawn: HashSet::new(),
             across: 1,
             staged: None,
             focus: cx.focus_handle(),
@@ -314,6 +332,7 @@ impl Browser {
         let keep: HashSet<_> = self.path.iter().map(|e| e.id.clone()).collect();
         self.folders.retain(|id, _| keep.contains(id));
         self.expanded.clear();
+        self.keep_pictures(|_, _| false, cx);
         self.scroll = UniformListScrollHandle::new();
         self.rebuild(cx);
         let id = self.current().to_string();
@@ -332,8 +351,61 @@ impl Browser {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.keep_pictures(|_, p| !matches!(p, Picture::Failed), cx);
         for id in self.folders.keys().cloned().collect::<Vec<_>>() {
             self.load(&id, cx);
+        }
+    }
+
+    /// The picture of an image file. It is loaded when it is drawn for the first time, a few
+    /// at once. Empty for files without one.
+    fn picture(&mut self, e: &Entry, cx: &mut Context<Self>) -> Option<&Picture> {
+        const AT_ONCE: usize = 4;
+        let local = self.is_local();
+        if !local && !cx.global::<Settings>().thumbnails {
+            return None;
+        }
+        let key = thumbnails::key(e, local)?;
+        self.drawn.insert(key);
+        let busy = self.pictures.values();
+        let busy = busy
+            .filter(|p| matches!(p, Picture::Loading { .. }))
+            .count();
+        let picture = self.pictures.entry(key).or_insert(Picture::Waiting);
+        if busy < AT_ONCE && matches!(picture, Picture::Waiting) {
+            let (source, provider) = (self.source.id.clone(), self.provider.clone());
+            let load = thumbnails::load(source, key, provider, e.clone(), cx.svg_renderer());
+            let load = runtime::run(cx, load);
+            let work = cx.spawn(async move |this, cx| {
+                let result = load.await;
+                let _ = this.update(cx, |this, cx| {
+                    let picture = result.map_or(Picture::Failed, Picture::Ready);
+                    this.pictures.insert(key, picture);
+                    cx.notify();
+                });
+            });
+            *picture = Picture::Loading { _work: work };
+        }
+        Some(picture)
+    }
+
+    /// Stops loading the pictures that were scrolled away, and forgets old ones when there are
+    /// many: they are still in the cache.
+    fn tidy_pictures(&mut self, cx: &mut Context<Self>) {
+        const MANY: usize = 500;
+        let drawn = std::mem::take(&mut self.drawn);
+        let many = self.pictures.len() > MANY;
+        self.keep_pictures(
+            |key, p| drawn.contains(key) || !many && matches!(p, Picture::Ready(_)),
+            cx,
+        );
+    }
+
+    fn keep_pictures(&mut self, keep: impl Fn(&u64, &Picture) -> bool, cx: &mut App) {
+        for (_, picture) in self.pictures.extract_if(|key, p| !keep(key, p)) {
+            if let Picture::Ready(image) = picture {
+                cx.drop_image(image, None);
+            }
         }
     }
 

@@ -210,7 +210,10 @@ fn handles_files() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().canonicalize().unwrap();
     // SAFETY: nothing else runs yet.
-    unsafe { std::env::set_var("HOME", &home) };
+    unsafe {
+        std::env::set_var("HOME", &home);
+        std::env::remove_var("XDG_CACHE_HOME");
+    }
     std::fs::create_dir(home.join("Folder")).unwrap();
     std::fs::write(home.join("a.txt"), "a").unwrap();
     let outside = tempfile::tempdir().unwrap();
@@ -325,6 +328,17 @@ fn handles_files() {
     d.key(&format!("{command}-b {command}-j"));
     d.wait(300);
     d.key(&format!("{command}-b {command}-j"));
+
+    // An image shows a small picture of itself, which is kept.
+    image::RgbaImage::new(300, 300)
+        .save(home.join("picture.png"))
+        .unwrap();
+    d.key(&format!("{command}-1 {command}-r"));
+    d.wait(600);
+    let thumbnails = dirs::cache_dir()
+        .unwrap()
+        .join("com.iagapie.drive/thumbnails/local");
+    assert_eq!(std::fs::read_dir(thumbnails).unwrap().count(), 1);
     println!("the window handles files: ok");
 }
 

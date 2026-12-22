@@ -99,6 +99,12 @@ pub trait Provider: Send + Sync {
 
     async fn read(&self, file: &Entry) -> Result<Reader>;
 
+    /// A small picture of the file, when the server has one. Otherwise the app reads image
+    /// files whole.
+    async fn thumbnail(&self, _file: &Entry) -> Result<Option<Reader>> {
+        Ok(None)
+    }
+
     /// Creates `name` in `dir`, or replaces `replace`. An interrupted write must leave an
     /// existing file as it was, and must not leave a partial one under `name`.
     async fn write(

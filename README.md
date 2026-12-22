@@ -59,6 +59,12 @@ To build Drive with a client included, set `DRIVE_GOOGLE_CLIENT_ID` and
 ![A tab split between this computer and a server, with a folder dragged across](docs/screenshot-split.png)
 
 - **Views**: icons, list, tree and columns. Click a column title to sort, or use the sort button.
+- **Thumbnails**: the icons view shows PNG, JPEG, WebP, GIF, BMP, TIFF, ICO and SVG images. On
+  servers it downloads the images you can see for that, up to 10 MB each; Google Drive has small
+  ones ready. They are kept in the cache folder of your system (up to 200 MB), so that the next
+  time nothing is downloaded, and deleted with the connection. To save traffic, right-click an
+  empty place on a server and turn off *Thumbnails from servers*.
+- **Hidden files**: the button with the eye shows or hides them.
 - **Tabs**: open a folder in a new tab from its menu. Dropping files on a tab copies them there.
 - **Split a tab** with the button at the right of the tabs, and drag files from one side to the
   other. The sidebar opens places and connections in the side you used last, so each side can be
@@ -105,7 +111,8 @@ and W there.
 
 ### Limits
 
-- Moving files (cut and paste), syncing, searching in subfolders and previews are not there.
+- Moving files (cut and paste), syncing, searching in subfolders, and thumbnails of videos, HEIC
+  and RAW photos are not there.
 - On Linux with X11, files cannot be dragged out to other apps, only under Wayland. *Download
   to…* works everywhere.
 - On Windows, *Open with* shows the dialog of Windows.

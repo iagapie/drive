@@ -17,7 +17,7 @@ use crate::{
     sort::Sort,
     theme::Colors,
     transfers,
-    ui::{Look, button, entry_icon, icon},
+    ui::{Look, button, entry_icon, icon, spinner},
     workspace::Workspace,
 };
 
@@ -233,7 +233,7 @@ impl Render for CopyTo {
                     }))
             })
             .collect();
-        let note = |image: &str, text: SharedString, color| {
+        let note = |image: gpui::Svg, text: SharedString, color| {
             div()
                 .flex()
                 .flex_col()
@@ -242,16 +242,20 @@ impl Render for CopyTo {
                 .p_4()
                 .text_center()
                 .text_color(p.muted)
-                .child(icon(image).size(px(22.)).text_color(color))
+                .child(image.size(px(22.)).text_color(color))
                 .child(text)
                 .into_any_element()
         };
         // shortcut: draws every folder, use a uniform_list when thousands in one get slow.
         let folders: Vec<AnyElement> = match &self.folders {
-            None => vec![note("loader-circle", "Loading…".into(), p.faint)],
-            Some(Err(e)) => vec![note("triangle-alert", e.clone(), p.danger)],
+            None => vec![note(spinner(), "Loading…".into(), p.faint)],
+            Some(Err(e)) => vec![note(icon("triangle-alert"), e.clone(), p.danger)],
             Some(Ok(list)) if list.is_empty() => {
-                vec![note("folder-open", "No folders in here".into(), p.faint)]
+                vec![note(
+                    icon("folder-open"),
+                    "No folders in here".into(),
+                    p.faint,
+                )]
             }
             Some(Ok(list)) => list
                 .iter()

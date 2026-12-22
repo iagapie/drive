@@ -79,6 +79,7 @@ These have a default that you replace when the storage can do better:
 | `is_open` | `true`. Return `false` when a session you hold was closed |
 | `copy` | `false`: the data goes through this computer |
 | `usage` | Lists every subfolder |
+| `thumbnail` | None: the app reads image files whole. Replace it when the storage has small pictures |
 | `set_mode` | Fails. Set `can_set_mode` in `details` when you write it |
 | `removes_forever` | `true`. Return `false` when there is a trash |
 | `path` | The id of the entry. Replace it when ids are not paths: it is what *Copy path* gives |

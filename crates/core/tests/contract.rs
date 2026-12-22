@@ -292,7 +292,18 @@ async fn local() {
 
 #[tokio::test]
 async fn gdrive() {
-    contract(fake_gdrive::connect().await, None).await;
+    let p = fake_gdrive::connect().await;
+    contract(p.clone(), None).await;
+
+    let home = p.start().await.unwrap().last().unwrap().id.clone();
+    p.write(&home, "a.png", None, None, data(b"large"))
+        .await
+        .unwrap();
+    let file = find(p.as_ref(), &home, "a.png").await.unwrap();
+    let mut small = String::new();
+    let mut picture = p.thumbnail(&file).await.unwrap().unwrap();
+    picture.read_to_string(&mut small).await.unwrap();
+    assert_eq!(small, "a small a.png");
 }
 
 macro_rules! on_servers {

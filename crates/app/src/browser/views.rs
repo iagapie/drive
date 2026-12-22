@@ -3,8 +3,8 @@ use std::rc::Rc;
 use drive_core::Entry;
 use gpui::{
     AnyElement, App, Context, Div, Entity, ExternalDragPayload, ExternalPaths, FileDragPaths,
-    IntoElement, MouseButton, Render, SharedString, Stateful, Window, canvas, div, prelude::*, px,
-    uniform_list,
+    IntoElement, MouseButton, Render, SharedString, Stateful, Window, canvas, div, img, prelude::*,
+    px, uniform_list,
 };
 use gpui_component::{
     menu::ContextMenuExt,
@@ -14,6 +14,7 @@ use gpui_component::{
 use super::*;
 use crate::{
     theme::{Colors, Palette},
+    thumbnails::{HEIGHT, WIDTH},
     ui::{self, entry_icon, human_size, human_time, icon, icon_button, kind_text, mode_text},
 };
 
@@ -140,7 +141,51 @@ impl Browser {
             .when(!selected, |b| b.hover(move |s| s.bg(hover)))
     }
 
+    /// The icon of a file, or its picture.
+    fn preview(&mut self, e: &Entry, cx: &mut Context<Self>) -> AnyElement {
+        let (image, color) = entry_icon(e, cx);
+        let p = cx.colors().clone();
+        let picture = self.picture(e, cx);
+        let content = if let Some(Picture::Ready(picture)) = picture {
+            let size = picture.size(0).map(|side| i32::from(side) as f32);
+            let fit = (WIDTH / size.width).min(HEIGHT / size.height).min(1.);
+            img(picture.clone())
+                .w(px(size.width * fit))
+                .h(px(size.height * fit))
+                .rounded(px(4.))
+                .into_any_element()
+        } else {
+            let busy = matches!(picture, Some(Picture::Waiting | Picture::Loading { .. }));
+            div()
+                .relative()
+                .child(icon(image).size(px(48.)).text_color(color))
+                .when(busy, |b| {
+                    let spinner = ui::spinner().size(px(14.)).text_color(p.accent);
+                    b.child(
+                        div()
+                            .absolute()
+                            .right(px(-2.))
+                            .bottom(px(-2.))
+                            .p_0p5()
+                            .rounded_full()
+                            .bg(p.float)
+                            .child(spinner),
+                    )
+                })
+                .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(HEIGHT))
+            .child(content)
+            .into_any_element()
+    }
+
     fn icons(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.tidy_pictures(cx);
         self.across = (((self.width - 24.) / CELL) as usize).max(1);
         let (across, rows) = (self.across, self.rows.clone());
         uniform_list("icons", rows.len().div_ceil(across), {
@@ -154,7 +199,7 @@ impl Browser {
                             .enumerate();
                         div().flex().px_3().children(cells.map(|(i, row)| {
                             let selected = this.selected.contains(&row.entry.id);
-                            let (image, color) = entry_icon(&row.entry, cx);
+                            let preview = this.preview(&row.entry, cx);
                             let cell = div()
                                 .id(from + i)
                                 .flex()
@@ -162,11 +207,11 @@ impl Browser {
                                 .items_center()
                                 .gap_1p5()
                                 .w(px(CELL - 8.))
-                                .h(px(100.))
+                                .h(px(118.))
                                 .m_1()
                                 .px_1p5()
-                                .pt_3()
-                                .child(icon(image).size(px(40.)).text_color(color))
+                                .pt_2()
+                                .child(preview)
                                 .child(
                                     div()
                                         .w_full()
@@ -321,9 +366,9 @@ impl Browser {
         let open = self.expanded.contains(&id);
         let busy = open && self.folders.get(&id).is_some_and(|f| !f.ready);
         let image = match (busy, open) {
-            (true, _) => "loader-circle",
-            (_, true) => "chevron-down",
-            _ => "chevron-right",
+            (true, _) => ui::spinner(),
+            (_, true) => icon("chevron-down"),
+            _ => icon("chevron-right"),
         };
         space
             .id(("arrow", i))
@@ -332,7 +377,7 @@ impl Browser {
             .justify_center()
             .rounded(px(5.))
             .hover(|s| s.bg(p.active))
-            .child(icon(image).size(px(13.)).text_color(p.muted))
+            .child(image.size(px(13.)).text_color(p.muted))
             // The row itself must not see this press.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -412,10 +457,10 @@ impl Browser {
         let p = cx.colors();
         let folder = self.folders.get(id)?;
         let (image, text, color) = match (&folder.error, folder.ready) {
-            (Some(error), _) => ("triangle-alert", error.clone(), p.danger),
+            (Some(error), _) => (icon("triangle-alert"), error.clone(), p.danger),
             _ if !empty => return None,
-            (None, false) => ("loader-circle", "Loading…".into(), p.faint),
-            (None, true) => ("folder-open", "This folder is empty".into(), p.faint),
+            (None, false) => (ui::spinner(), "Loading…".into(), p.accent),
+            (None, true) => (icon("folder-open"), "This folder is empty".into(), p.faint),
         };
         let content = div()
             .absolute()
@@ -428,7 +473,7 @@ impl Browser {
             .p_4()
             .text_center()
             .text_color(p.muted)
-            .child(icon(image).size(px(26.)).text_color(color))
+            .child(image.size(px(26.)).text_color(color))
             .child(div().max_w(px(420.)).child(text));
         Some(content.into_any_element())
     }
@@ -440,7 +485,7 @@ impl Browser {
         // The path may take what the arrows leave, and the buttons unless they are below. When it
         // is too long, the folders at its start give way to those near the current one.
         let room = self.width - 115.;
-        let room = if room < 390. { room } else { room - 250. };
+        let room = if room < 422. { room } else { room - 282. };
         let skip = here.len().saturating_sub(((room / 48.) as usize).max(2));
         let crumbs = here.iter().enumerate().skip(skip).flat_map(|(i, e)| {
             let trail = here[..=i].to_vec();
@@ -540,6 +585,21 @@ impl Browser {
                         icon_button("refresh", "refresh-cw", "Refresh", true, cx)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     )
+                    .child(
+                        icon_button(
+                            "hidden",
+                            if self.hidden { "eye" } else { "eye-off" },
+                            if self.hidden {
+                                "Hide hidden files"
+                            } else {
+                                "Show hidden files"
+                            },
+                            true,
+                            cx,
+                        )
+                        .when(self.hidden, |b| b.bg(p.active))
+                        .on_click(|_, _, cx| toggle_hidden(cx)),
+                    )
                     .child(self.sort_button(cx))
                     .child(ui::separator(cx))
                     .child(ui::segmented(
@@ -594,6 +654,9 @@ impl Browser {
 
     /// What the bar at the bottom of the window says about the folder.
     pub fn summary(&self) -> String {
+        if self.folders.get(self.current()).is_some_and(|f| !f.ready) {
+            return "Loading…".into();
+        }
         let count = self.rows.len();
         let mut text = format!("{count} item{}", if count == 1 { "" } else { "s" });
         let selected = self.selection();
@@ -605,15 +668,21 @@ impl Browser {
             }
         }
         // A folder that is on screen but could not be listed again yet.
-        if self
-            .folders
-            .get(self.current())
-            .is_some_and(|f| f.loading.is_some() && f.ready)
-        {
+        if self.is_loading() {
             text += " · Refreshing…";
         }
         text
     }
+
+    /// Whether the server is asked for the folder right now.
+    pub fn is_loading(&self) -> bool {
+        let folder = self.folders.get(self.current());
+        folder.is_some_and(|f| f.loading.is_some())
+    }
+}
+
+fn toggle_hidden(cx: &mut App) {
+    Settings::change(cx, |s| s.hidden_files = !s.hidden_files)
 }
 
 /// Takes files dragged from this app or another one: into a folder, or into the current
@@ -789,9 +858,7 @@ impl Render for Browser {
             .on_action(cx.listener(|b, _: &ViewList, _, cx| b.set_view(View::List, cx)))
             .on_action(cx.listener(|b, _: &ViewTree, _, cx| b.set_view(View::Tree, cx)))
             .on_action(cx.listener(|b, _: &ViewColumns, _, cx| b.set_view(View::Columns, cx)))
-            .on_action(cx.listener(|_, _: &ToggleHidden, _, cx| {
-                Settings::change(cx, |s| s.hidden_files = !s.hidden_files)
-            }))
+            .on_action(cx.listener(|_, _: &ToggleHidden, _, cx| toggle_hidden(cx)))
             .child(self.toolbar(cx))
             .child(pane)
     }

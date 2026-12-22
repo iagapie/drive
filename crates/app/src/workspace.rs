@@ -24,6 +24,7 @@ use crate::{
     settings::{Appearance, Settings},
     terminal::Terminal,
     theme::{self, Colors},
+    thumbnails,
     transfers::{Transfers, hub, toast_error},
     ui::{self, Look, Slide, icon, icon_button},
 };
@@ -686,6 +687,9 @@ impl Workspace {
                 if let Err(e) = connect::store(cx).delete(&id) {
                     toast_error(&e, window, cx);
                 }
+                if let Err(e) = thumbnails::forget(&id) {
+                    toast_error(&e, window, cx);
+                }
                 this.reload_profiles(cx);
             });
         })
@@ -1020,9 +1024,9 @@ impl Workspace {
                         )
                 })
         });
-        let summary = match tab.map(|t| &t.content) {
-            Some(Content::Files(b)) => b.read(cx).summary(),
-            _ => String::new(),
+        let (summary, loading) = match tab.map(|t| &t.content) {
+            Some(Content::Files(b)) => (b.read(cx).summary(), b.read(cx).is_loading()),
+            _ => (String::new(), false),
         };
         let open = self.logs_slide.is_open();
         div()
@@ -1037,7 +1041,18 @@ impl Workspace {
             .text_size(px(11.))
             .text_color(p.faint)
             .children(connection)
-            .child(div().flex_1().truncate().child(summary))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1p5()
+                    .when(loading, |b| {
+                        b.child(ui::spinner().size(px(11.)).text_color(p.accent))
+                    })
+                    .child(div().truncate().child(summary)),
+            )
             .child(
                 icon_button(
                     "logs",

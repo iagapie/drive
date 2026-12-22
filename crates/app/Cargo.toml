@@ -16,6 +16,7 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11", 
 gpui-component = "=1.1.0"
 gpui-kit-assets = "=1.1.0"
 dirs = "6"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 jiff = "0.2"
 serde.workspace = true
 serde_json.workspace = true

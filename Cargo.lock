@@ -2020,6 +2020,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "image",
  "jiff 0.2.46",
  "mime_guess",
  "objc2-app-kit 0.3.2",

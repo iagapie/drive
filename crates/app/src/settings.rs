@@ -22,6 +22,8 @@ pub struct Settings {
     pub view: View,
     pub sort: Sort,
     pub hidden_files: bool,
+    /// Whether icons of images on servers show the image, which has to be downloaded.
+    pub thumbnails: bool,
     pub sidebar: f32,
     pub sidebar_hidden: bool,
     /// The height of the log panel, when it was changed.
@@ -35,6 +37,7 @@ impl Default for Settings {
             view: View::default(),
             sort: Sort::default(),
             hidden_files: false,
+            thumbnails: true,
             sidebar: 260.,
             sidebar_hidden: false,
             logs: None,

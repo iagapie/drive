@@ -143,6 +143,11 @@ impl Provider for Watched {
         .await
     }
 
+    /// Not in the journal: a folder has hundreds, and without one there is still the icon.
+    async fn thumbnail(&self, file: &Entry) -> Result<Option<Reader>> {
+        self.inner.thumbnail(file).await
+    }
+
     async fn write(
         &self,
         dir: &str,

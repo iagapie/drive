@@ -111,6 +111,11 @@ pub async fn open(c: Connect, urls: Urls) -> Result<Arc<dyn Provider>> {
     Ok(Arc::new(drive))
 }
 
+fn reader(response: Response) -> Reader {
+    let stream = response.bytes_stream().map_err(std::io::Error::other);
+    Box::pin(tokio_util::io::StreamReader::new(stream))
+}
+
 fn random() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
@@ -532,8 +537,18 @@ impl Provider for Drive {
             })
             .await?
         };
-        let stream = response.bytes_stream().map_err(std::io::Error::other);
-        Ok(Box::pin(tokio_util::io::StreamReader::new(stream)))
+        Ok(reader(response))
+    }
+
+    async fn thumbnail(&self, file: &Entry) -> Result<Option<Reader>> {
+        let about = self.url(&format!("files/{}", target(&file.id)));
+        let fields = [("fields", "thumbnailLink"), ("supportsAllDrives", "true")];
+        let response = self.send(|http| http.get(&about).query(&fields)).await?;
+        let about: serde_json::Value = response.json().await?;
+        let Some(link) = about["thumbnailLink"].as_str() else {
+            return Ok(None);
+        };
+        Ok(Some(reader(self.send(|http| http.get(link)).await?)))
     }
 
     async fn write(

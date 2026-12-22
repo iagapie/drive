@@ -4,7 +4,7 @@ use gpui::{Context, Entity, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
 use super::{Browser, BrowserEvent};
-use crate::{open_with, ui::menu_icon as icon, workspace::LOCAL};
+use crate::{open_with, settings::Settings, ui::menu_icon as icon, workspace::LOCAL};
 
 pub fn build(
     browser: &Entity<Browser>,
@@ -46,6 +46,13 @@ pub fn build(
         if shell {
             menu = menu.item(item("Open terminal", "terminal", |_, _, cx| {
                 cx.emit(BrowserEvent::OpenTerminal)
+            }));
+        }
+        if !local {
+            let on = cx.global::<Settings>().thumbnails;
+            let item = PopupMenuItem::new("Thumbnails from servers").checked(on);
+            menu = menu.item(item.on_click(move |_, _, cx| {
+                Settings::change(cx, |s| s.thumbnails = !on);
             }));
         }
         return menu

@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use drive_core::Entry;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, SharedString, Stateful, Svg, Window, div,
-    prelude::*, px, svg,
+    AnyElement, App, ClickEvent, ElementId, Hsla, SharedString, Stateful, Svg, TimedTransformation,
+    Transformation, Window, div, prelude::*, px, svg,
 };
 use gpui_component::{Icon, tooltip::Tooltip};
 
@@ -70,7 +70,13 @@ pub fn icon(name: &str) -> Svg {
         .flex_none()
 }
 
-/// The same for a menu item, which would make it smaller.
+/// Turns while something is loading.
+pub fn spinner() -> Svg {
+    let turn = TimedTransformation::rotation(Duration::from_secs(1), Transformation::default());
+    icon("loader-circle").with_timed_transformation(turn)
+}
+
+/// An icon for a menu item, which would make it smaller.
 pub fn menu_icon(name: &str) -> Icon {
     Icon::empty()
         .path(format!("icons/{name}.svg"))

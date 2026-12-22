@@ -154,10 +154,16 @@ impl State {
             }
             ("GET", ["drive", "v3", "files", id]) => {
                 let mut out = self.describe(id);
+                out["thumbnailLink"] = format!("{base}/thumbnail/{id}").into();
                 out["owners"] = json!([{ "displayName": "Ana", "emailAddress": "ana@test" }]);
                 out["permissions"] = json!([{ "type": "anyone", "role": "reader" }]);
                 ok(out)
             }
+            ("GET", ["thumbnail", id]) => Reply(
+                200,
+                vec![],
+                format!("a small {}", self.files[*id].name).into(),
+            ),
             ("PATCH", ["drive", "v3", "files", id]) => {
                 let file = self.files.get_mut(*id).unwrap();
                 if let Some(name) = sent["name"].as_str() {

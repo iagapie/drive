@@ -13,6 +13,7 @@ mod settings;
 mod sort;
 mod terminal;
 mod theme;
+mod thumbnails;
 mod transfers;
 mod ui;
 mod workspace;
@@ -78,7 +79,10 @@ pub fn setup(store: Store, settings: Settings, cx: &mut App) -> anyhow::Result<(
 }
 
 fn start(cx: &mut App) -> anyhow::Result<()> {
-    std::thread::spawn(clean_stage);
+    std::thread::spawn(|| {
+        clean_stage();
+        thumbnails::clean();
+    });
     let store = Store::open(config_dir()?.join("connections.json"), Box::new(Keychain))?;
     setup(store, Settings::load(), cx)?;
     menus(cx);
