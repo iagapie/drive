@@ -2,10 +2,12 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+use anyhow::{Result, anyhow};
 use drive_core::{Entry, Provider, profile::Profile, providers::local, watched::Watched};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Global, IntoElement, MouseButton,
-    ObjectFit, Render, SharedString, Subscription, Task, Window, actions, div, img, prelude::*, px,
+    AnyElement, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, Global, IntoElement,
+    MouseButton, ObjectFit, Render, SharedString, Subscription, Task, Window, actions, div, img,
+    prelude::*, px, relative,
 };
 use gpui_component::{
     Icon, WindowExt,
@@ -16,7 +18,7 @@ use gpui_component::{
 
 use crate::{
     browser::{self, Browser, BrowserEvent, Dragged, Source},
-    connect, connection_dialog, dialogs,
+    connect, connection_dialog, copy_to, dialogs,
     logs::Logs,
     runtime,
     settings::{Appearance, Settings},
@@ -36,6 +38,8 @@ actions!(
         NewConnection,
         ToggleSidebar,
         ToggleLogs,
+        ToggleSplit,
+        OtherPane,
         Quit
     ]
 );
@@ -68,10 +72,46 @@ enum Content {
     Terminal(Entity<Terminal>),
 }
 
-struct Tab {
+/// A provider, and the folders from its root to where it opens.
+pub type Home = (Arc<dyn Provider>, Vec<Entry>);
+
+/// One side of a tab.
+struct Pane {
     source: Source,
     content: Content,
     _events: Option<Subscription>,
+}
+
+/// One pane, or two next to each other.
+struct Tab {
+    panes: Vec<Pane>,
+    /// The pane that was used last: the sidebar, the status bar and the keyboard go with it.
+    focused: usize,
+    /// How much of the width the left one of two gets.
+    ratio: f32,
+}
+
+impl Tab {
+    fn new(pane: Pane) -> Self {
+        Self {
+            panes: vec![pane],
+            focused: 0,
+            ratio: 0.5,
+        }
+    }
+
+    fn pane(&self) -> &Pane {
+        &self.panes[self.focused]
+    }
+
+    fn is_split(&self) -> bool {
+        self.panes.len() > 1
+    }
+
+    fn remove(&mut self, pane: usize) {
+        self.panes.remove(pane);
+        self.focused = 0;
+    }
 }
 
 pub struct Workspace {
@@ -150,11 +190,40 @@ impl Workspace {
         this
     }
 
+    /// Everything files can be copied to, and whether it is ready.
+    pub fn destinations(&self) -> Vec<(Source, bool)> {
+        let ready =
+            |p: &Profile| matches!(self.connections.get(&p.id), Some(Connection::Open { .. }));
+        let connections = self.profiles.iter().map(|p| (source(p), ready(p)));
+        std::iter::once((local_source(), true))
+            .chain(connections)
+            .collect()
+    }
+
+    /// Where a destination opens.
+    pub fn home(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Home>> {
+        if id == LOCAL {
+            return Task::ready(Ok((local(cx), self.places[0].2.clone())));
+        }
+        let provider = self.connect(id, window, cx);
+        cx.spawn(async move |_, cx| {
+            let provider = provider.await?;
+            let p = provider.clone();
+            let start = cx.update(|cx| runtime::run(cx, async move { p.start().await }));
+            Ok((provider, start.await?))
+        })
+    }
+
     pub fn reload_profiles(&mut self, cx: &mut Context<Self>) {
         self.profiles = connect::store(cx).list();
-        for tab in &mut self.tabs {
-            if let Some(profile) = self.profiles.iter().find(|p| p.id == tab.source.id) {
-                tab.source = source(profile);
+        for pane in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
+            if let Some(profile) = self.profiles.iter().find(|p| p.id == pane.source.id) {
+                pane.source = source(profile);
             }
         }
         cx.notify();
@@ -162,14 +231,19 @@ impl Workspace {
 
     // Tabs.
 
-    fn open_files(
-        &mut self,
+    /// The tab in front.
+    fn front(&self) -> Option<&Tab> {
+        self.tabs.get(self.active)
+    }
+
+    fn files(
+        &self,
         source: Source,
         provider: Arc<dyn Provider>,
         path: Vec<Entry>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Pane {
         let browser = cx.new(|cx| Browser::new(source.clone(), provider, path, window, cx));
         let events = cx.subscribe_in(&browser, window, |this, browser, event, window, cx| {
             let b = browser.read(cx);
@@ -180,17 +254,78 @@ impl Workspace {
                     this.open_files(source, provider, trail.clone(), window, cx)
                 }
                 BrowserEvent::OpenTerminal => this.open_terminal(source, provider, window, cx),
+                BrowserEvent::CopyTo => {
+                    let (entries, path) = (b.selected_entries(), b.path.to_vec());
+                    copy_to::open(cx.entity(), source, provider, entries, path, window, cx)
+                }
             }
         });
-        self.add(
-            Tab {
-                source,
-                content: Content::Files(browser),
-                _events: Some(events),
-            },
-            window,
-            cx,
-        );
+        Pane {
+            source,
+            content: Content::Files(browser),
+            _events: Some(events),
+        }
+    }
+
+    fn open_files(
+        &mut self,
+        source: Source,
+        provider: Arc<dyn Provider>,
+        path: Vec<Entry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.files(source, provider, path, window, cx);
+        self.add(pane, window, cx);
+    }
+
+    /// Shows files where the sidebar opens them: in the used pane of a split tab, otherwise in
+    /// a new tab.
+    fn show_files(
+        &mut self,
+        source: Source,
+        provider: Arc<dyn Provider>,
+        path: Vec<Entry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.front().is_some_and(Tab::is_split) {
+            return self.open_files(source, provider, path, window, cx);
+        }
+        let pane = self.files(source, provider, path, window, cx);
+        let tab = &mut self.tabs[self.active];
+        tab.panes[tab.focused] = pane;
+        self.activate(self.active, window, cx);
+    }
+
+    /// Splits the tab in front, with the same folder on both sides, or keeps only the used side.
+    fn toggle_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.front() else { return };
+        if tab.is_split() {
+            return self.close_pane(self.active, 1 - tab.focused, window, cx);
+        }
+        let Content::Files(b) = &tab.pane().content else {
+            return;
+        };
+        let b = b.read(cx);
+        let (source, provider, path) = (b.source.clone(), b.provider.clone(), b.path.to_vec());
+        let pane = self.files(source, provider, path, window, cx);
+        let tab = &mut self.tabs[self.active];
+        tab.panes.push(pane);
+        tab.focused = 1;
+        self.activate(self.active, window, cx);
+    }
+
+    fn close_pane(&mut self, tab: usize, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs[tab].remove(pane);
+        self.activate(self.active, window, cx);
+    }
+
+    fn other_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.focused = (tab.focused + 1) % tab.panes.len();
+            self.activate(self.active, window, cx);
+        }
     }
 
     fn open_terminal(
@@ -201,26 +336,23 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let terminal = cx.new(|cx| Terminal::new(provider, window, cx));
-        self.add(
-            Tab {
-                source,
-                content: Content::Terminal(terminal),
-                _events: None,
-            },
-            window,
-            cx,
-        );
+        let pane = Pane {
+            source,
+            content: Content::Terminal(terminal),
+            _events: None,
+        };
+        self.add(pane, window, cx);
     }
 
-    fn add(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+    fn add(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
         let at = (self.active + 1).min(self.tabs.len());
-        self.tabs.insert(at, tab);
+        self.tabs.insert(at, Tab::new(pane));
         self.activate(at, window, cx);
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = index;
-        let handle = match self.tabs.get(index).map(|t| &t.content) {
+        let handle = match self.tabs.get(index).map(|t| &t.pane().content) {
             Some(Content::Files(b)) => b.focus_handle(cx),
             Some(Content::Terminal(t)) => t.focus_handle(cx),
             None => self.focus.clone(),
@@ -248,7 +380,7 @@ impl Workspace {
 
     /// Another tab of the same connection, at its starting folder.
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.tabs.get(self.active).map(|t| t.source.id.clone()) {
+        match self.front().map(|t| t.pane().source.id.clone()) {
             Some(id) if id != LOCAL => self.open_connection(&id, true, window, cx),
             _ => {
                 let path = self.places[0].2.clone();
@@ -257,25 +389,32 @@ impl Workspace {
         }
     }
 
-    /// The files tab of a source, preferring the one in front.
-    fn tab_of(&self, id: &str) -> Option<usize> {
-        let fits = |t: &Tab| t.source.id == id && matches!(t.content, Content::Files(_));
-        if self.tabs.get(self.active).is_some_and(fits) {
-            return Some(self.active);
+    /// The files of a source that are open already, preferring the tab in front. A split tab
+    /// in front only counts with the pane in use: the sidebar changes that one.
+    fn find(&self, id: &str) -> Option<(usize, Entity<Browser>)> {
+        let fits = |t: &Tab| match &t.pane().content {
+            Content::Files(b) if t.pane().source.id == id => Some(b.clone()),
+            _ => None,
+        };
+        let front = self.front();
+        if let Some(b) = front.and_then(fits) {
+            return Some((self.active, b));
         }
-        self.tabs.iter().position(fits)
+        if front.is_some_and(Tab::is_split) {
+            return None;
+        }
+        let mut tabs = self.tabs.iter().enumerate();
+        tabs.find_map(|(i, t)| Some((i, fits(t)?)))
     }
 
     fn go_to_place(&mut self, place: usize, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.places[place].2.clone();
-        match self.tab_of(LOCAL) {
-            Some(i) => {
-                if let Content::Files(b) = &self.tabs[i].content {
-                    b.update(cx, |b, cx| b.go(path, cx));
-                }
+        match self.find(LOCAL) {
+            Some((i, b)) => {
+                b.update(cx, |b, cx| b.go(path, cx));
                 self.activate(i, window, cx);
             }
-            None => self.open_files(local_source(), local(cx), path, window, cx),
+            None => self.show_files(local_source(), local(cx), path, window, cx),
         }
     }
 
@@ -289,16 +428,39 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !new_tab && let Some(i) = self.tab_of(id) {
+        if !new_tab && let Some((i, _)) = self.find(id) {
             return self.activate(i, window, cx);
         }
-        let id = id.to_string();
-        if let Some(Connection::Open { provider, .. }) = self.connections.get(&id) {
-            return self.start(id, provider.clone(), window, cx);
-        }
-        if matches!(self.connections.get(&id), Some(Connection::Connecting)) {
+        if matches!(self.connections.get(id), Some(Connection::Connecting)) {
             return;
         }
+        let id = id.to_string();
+        let provider = self.connect(&id, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = provider.await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(provider) => this.start(id, provider, new_tab, window, cx),
+                Err(e) => toast_error(&e, window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The provider of a connection, connecting first when needed.
+    pub fn connect(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Arc<dyn Provider>>> {
+        match self.connections.get(id) {
+            Some(Connection::Open { provider, .. }) => return Task::ready(Ok(provider.clone())),
+            Some(Connection::Connecting) => {
+                return Task::ready(Err(anyhow!("Still connecting. Try again in a moment.")));
+            }
+            _ => {}
+        }
+        let id = id.to_string();
         self.connections.insert(id.clone(), Connection::Connecting);
         cx.notify();
         let profile = connect::load(&id, cx);
@@ -309,17 +471,21 @@ impl Workspace {
                     .await
             };
             let result = result.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok((_, provider)) => this.connected(id, provider, window, cx),
-                Err(e) => {
-                    this.connections
-                        .insert(id, Connection::Failed(format!("{e:#}").into()));
-                    toast_error(&e, window, cx);
-                    cx.notify();
+            this.update(cx, |this, cx| {
+                cx.notify();
+                match result {
+                    Ok((_, provider)) => {
+                        this.keep(id, provider.clone(), cx);
+                        Ok(provider as Arc<dyn Provider>)
+                    }
+                    Err(e) => {
+                        let why = format!("{e:#}").into();
+                        this.connections.insert(id, Connection::Failed(why));
+                        Err(e)
+                    }
                 }
-            });
+            })?
         })
-        .detach();
     }
 
     pub fn connected(
@@ -329,15 +495,19 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.keep(id.clone(), provider.clone(), cx);
+        self.start(id, provider, true, window, cx);
+    }
+
+    fn keep(&mut self, id: String, provider: Arc<Watched>, cx: &mut Context<Self>) {
         let _watch = self.watch(id.clone(), provider.clone(), cx);
         let connection = Connection::Open {
-            provider: provider.clone(),
+            provider,
             lost: None,
             again: false,
             _watch,
         };
-        self.connections.insert(id.clone(), connection);
-        self.start(id, provider, window, cx);
+        self.connections.insert(id, connection);
     }
 
     /// Notices when a connection is lost, also while nothing uses it.
@@ -390,8 +560,9 @@ impl Workspace {
                 }
                 match result {
                     Ok(()) => {
-                        for tab in this.tabs.iter().filter(|t| t.source.id == id) {
-                            if let Content::Files(b) = &tab.content {
+                        let panes = this.tabs.iter().flat_map(|t| &t.panes);
+                        for pane in panes.filter(|p| p.source.id == id) {
+                            if let Content::Files(b) = &pane.content {
                                 b.update(cx, |b, cx| b.refresh(cx));
                             }
                         }
@@ -405,11 +576,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Opens a tab where the connection starts.
+    /// Shows the folder where the connection starts.
     fn start(
         &mut self,
         id: String,
         provider: Arc<dyn Provider>,
+        new_tab: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -421,7 +593,8 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let result = start.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(path) => this.open_files(source, provider, path, window, cx),
+                Ok(path) if new_tab => this.open_files(source, provider, path, window, cx),
+                Ok(path) => this.show_files(source, provider, path, window, cx),
                 Err(e) => toast_error(&e, window, cx),
             });
         })
@@ -440,7 +613,11 @@ impl Workspace {
 
     pub fn disconnect(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.connections.remove(id);
-        self.tabs.retain(|t| t.source.id != id);
+        self.tabs.retain_mut(|t| {
+            t.panes.retain(|p| p.source.id != id);
+            t.focused = t.focused.min(t.panes.len().saturating_sub(1));
+            !t.panes.is_empty()
+        });
         self.activate(
             self.active.min(self.tabs.len().saturating_sub(1)),
             window,
@@ -542,10 +719,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let p = cx.colors().clone();
         let id = profile.id.clone();
-        let active = self
-            .tabs
-            .get(self.active)
-            .is_some_and(|t| t.source.id == id);
+        let active = self.front().is_some_and(|t| t.pane().source.id == id);
         let state = self.connections.get(&id);
         let (dot, tip) = match state {
             None => (None, SharedString::default()),
@@ -634,8 +808,8 @@ impl Workspace {
         let p = cx.colors().clone();
         let settings = cx.global::<Settings>().clone();
         let filter = self.filter.read(cx).value().to_lowercase();
-        let place = match self.tabs.get(self.active) {
-            Some(Tab {
+        let place = match self.front().map(Tab::pane) {
+            Some(Pane {
                 source,
                 content: Content::Files(b),
                 ..
@@ -786,7 +960,7 @@ impl Workspace {
     /// The thin bar at the bottom: the connection, the folder, and the log button.
     fn status(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = cx.colors().clone();
-        let tab = self.tabs.get(self.active);
+        let tab = self.front().map(Tab::pane);
         let connection = tab.map(|tab| {
             let id = tab.source.id.clone();
             let (color, text, why) = match self.connections.get(&id) {
@@ -861,11 +1035,18 @@ impl Workspace {
     fn tab(&self, i: usize, tab: &Tab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = cx.colors().clone();
         let on = i == self.active;
-        let (title, image): (SharedString, _) = match &tab.content {
-            Content::Files(b) => (b.read(cx).title(), tab.source.icon),
-            Content::Terminal(_) => ("Terminal".into(), "terminal"),
+        let source = &tab.pane().source;
+        let titles = tab.panes.iter().map(|pane| match &pane.content {
+            Content::Files(b) => b.read(cx).title(),
+            Content::Terminal(_) => "Terminal".into(),
+        });
+        let title: SharedString = titles.collect::<Vec<_>>().join("  |  ").into();
+        let image = match tab.pane().content {
+            _ if tab.is_split() => "columns-2",
+            Content::Files(_) => source.icon,
+            Content::Terminal(_) => "terminal",
         };
-        let accent = tab.source.color.unwrap_or(p.accent);
+        let accent = source.color.unwrap_or(p.accent);
         let hover = p.hover;
         div()
             .id(("tab", i))
@@ -916,12 +1097,12 @@ impl Workspace {
                             .text_color(if on { p.fg } else { p.muted })
                             .child(title),
                     )
-                    .when(tab.source.id != LOCAL, |b| {
+                    .when(source.id != LOCAL && !tab.is_split(), |b| {
                         b.child(
                             div()
                                 .truncate()
                                 .text_color(p.faint)
-                                .child(tab.source.name.clone()),
+                                .child(source.name.clone()),
                         )
                     }),
             )
@@ -958,11 +1139,7 @@ impl Workspace {
             // Files dropped on a tab go to the folder it shows.
             .drag_over::<Dragged>(move |s, _, _, _| s.bg(p.accent_soft).border_color(p.accent))
             .on_drop(cx.listener(move |this, dragged: &Dragged, window, cx| {
-                let Some(Tab {
-                    content: Content::Files(to),
-                    ..
-                }) = this.tabs.get(i)
-                else {
+                let Some(Content::Files(to)) = this.tabs.get(i).map(|t| &t.pane().content) else {
                     return;
                 };
                 let (from, rows) = browser::dropped(&dragged.0, cx);
@@ -1004,6 +1181,121 @@ impl Workspace {
                 icon_button("new-tab", "plus", "New tab", true, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))),
             )
+            .children(self.split_button(cx))
+    }
+
+    fn split_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let tab = self.front()?;
+        let split = tab.is_split();
+        if !split && matches!(tab.pane().content, Content::Terminal(_)) {
+            return None;
+        }
+        let tip = if split {
+            "Close the other side"
+        } else {
+            "Split"
+        };
+        let active = cx.colors().active;
+        Some(
+            icon_button("split", "columns-2", tip, true, cx)
+                .ml_auto()
+                .when(split, |b| b.bg(active))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_split(window, cx))),
+        )
+    }
+
+    /// The tab in front: its files or terminal, or two of them next to each other.
+    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = cx.colors().clone();
+        let show = |content: &Content| match content {
+            Content::Files(b) => b.clone().into_any_element(),
+            Content::Terminal(t) => t.clone().into_any_element(),
+        };
+        let Some(tab) = self.front() else {
+            return div()
+                .flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .text_color(p.muted)
+                .child("Choose a place or a connection on the left.")
+                .into_any_element();
+        };
+        if !tab.is_split() {
+            return show(&tab.pane().content);
+        }
+        let index = self.active;
+        let panes = tab.panes.iter().enumerate().map(|(i, pane)| {
+            let on = i == tab.focused;
+            let accent = pane.source.color.unwrap_or(p.accent);
+            // Two folders look alike: this says which connection each one is on.
+            let head = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .h(px(28.))
+                .pl_3()
+                .pr_1()
+                .border_t_2()
+                .border_color(if on {
+                    accent
+                } else {
+                    gpui::transparent_black()
+                })
+                .text_size(px(12.))
+                .text_color(if on { p.fg } else { p.muted })
+                .child(icon(pane.source.icon).size(px(13.)).text_color(p.muted))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(pane.source.name.clone()),
+                )
+                .child(
+                    icon_button("close-pane", "x", "Close this side", true, cx)
+                        .size(px(20.))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_pane(index, i, window, cx)
+                        })),
+                );
+            div()
+                .id(("pane", i))
+                .flex()
+                .flex_col()
+                .h_full()
+                .min_w_0()
+                .map(|b| match i {
+                    0 => b.flex_none().w(relative(tab.ratio)),
+                    _ => b.flex_1().border_l_1().border_color(p.line),
+                })
+                .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+                    if let Some(tab) = this.tabs.get_mut(index)
+                        && tab.focused != i
+                    {
+                        tab.focused = i;
+                        this.activate(index, window, cx);
+                    }
+                }))
+                .child(head)
+                .child(div().flex_1().min_h_0().child(show(&pane.content)))
+        });
+        div()
+            .relative()
+            .flex()
+            .size_full()
+            .children(panes.collect::<Vec<_>>())
+            .child(
+                edge("split-edge", Edge::Split)
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(tab.ratio))
+                    .ml(px(-3.))
+                    .w(px(6.))
+                    .cursor_col_resize(),
+            )
+            .into_any_element()
     }
 
     /// The edge of the sidebar, to change its width.
@@ -1049,6 +1341,7 @@ const LOGS_LEAST: f32 = 90.;
 enum Edge {
     Sidebar,
     Logs,
+    Split,
 }
 
 /// Nothing follows the mouse while a border is dragged.
@@ -1091,18 +1384,7 @@ impl Focusable for Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.colors().clone();
-        let content: AnyElement = match self.tabs.get(self.active).map(|t| &t.content) {
-            Some(Content::Files(b)) => b.clone().into_any_element(),
-            Some(Content::Terminal(t)) => t.clone().into_any_element(),
-            None => div()
-                .flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .text_color(p.muted)
-                .child("Choose a place or a connection on the left.")
-                .into_any_element(),
-        };
+        let content = self.content(cx);
         let shown = !cx.global::<Settings>().sidebar_hidden;
         let sidebar = shown.then(|| self.sidebar(cx).into_any_element());
         let tabs = self.tab_bar(window, cx).into_any_element();
@@ -1131,7 +1413,11 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ToggleLogs, window, cx| this.toggle_logs(window, cx)))
-            .on_drag_move::<Edge>(|e, window, cx| {
+            .on_action(
+                cx.listener(|this, _: &ToggleSplit, window, cx| this.toggle_split(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &OtherPane, window, cx| this.other_pane(window, cx)))
+            .on_drag_move::<Edge>(cx.listener(|this, e: &DragMoveEvent<Edge>, window, cx| {
                 let (size, mouse) = (window.viewport_size(), e.event.position);
                 match e.drag(cx) {
                     Edge::Sidebar => {
@@ -1145,8 +1431,20 @@ impl Render for Workspace {
                         let most = (f32::from(size.height) * 0.8).max(LOGS_LEAST);
                         Settings::change(cx, |s| s.logs = Some(height.clamp(LOGS_LEAST, most)));
                     }
+                    Edge::Split => {
+                        let settings = cx.global::<Settings>();
+                        let left = match settings.sidebar_hidden {
+                            true => 0.,
+                            false => settings.sidebar,
+                        };
+                        let at = (f32::from(mouse.x) - left) / (f32::from(size.width) - left);
+                        if let Some(tab) = this.tabs.get_mut(this.active) {
+                            tab.ratio = at.clamp(0.2, 0.8);
+                            cx.notify();
+                        }
+                    }
                 }
-            })
+            }))
             .overflow_hidden()
             // Wider than the window: scaling up a small image blends its edges with nothing.
             .child(

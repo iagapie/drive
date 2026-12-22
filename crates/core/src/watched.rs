@@ -244,6 +244,9 @@ impl Provider for Watched {
     fn download_name(&self, e: &Entry) -> String {
         self.inner.download_name(e)
     }
+    fn path(&self, trail: &[Entry]) -> String {
+        self.inner.path(trail)
+    }
     fn clean_name(&self, name: &str) -> String {
         self.inner.clean_name(name)
     }

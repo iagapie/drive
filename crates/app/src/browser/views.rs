@@ -3,10 +3,13 @@ use std::rc::Rc;
 use drive_core::Entry;
 use gpui::{
     AnyElement, App, Context, Div, Entity, ExternalDragPayload, ExternalPaths, FileDragPaths,
-    IntoElement, MouseButton, Render, SharedString, Stateful, Window, div, prelude::*, px,
+    IntoElement, MouseButton, Render, SharedString, Stateful, Window, canvas, div, prelude::*, px,
     uniform_list,
 };
-use gpui_component::{menu::ContextMenuExt, scroll::ScrollableElement};
+use gpui_component::{
+    menu::ContextMenuExt,
+    scroll::{ScrollableElement, Scrollbar, ScrollbarMode},
+};
 
 use super::*;
 use crate::{
@@ -18,6 +21,8 @@ use crate::{
 const CELL: f32 = 112.;
 const COLUMN: f32 = 240.;
 const ROW: f32 = 28.;
+/// The least a table leaves for names before it scrolls to the side.
+const NAME: f32 = 200.;
 
 /// What follows the pointer during a drag.
 struct Ghost {
@@ -135,9 +140,8 @@ impl Browser {
             .when(!selected, |b| b.hover(move |s| s.bg(hover)))
     }
 
-    fn icons(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let width = f32::from(window.viewport_size().width) - cx.global::<Settings>().sidebar - 24.;
-        self.across = ((width / CELL) as usize).max(1);
+    fn icons(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.across = (((self.width - 24.) / CELL) as usize).max(1);
         let (across, rows) = (self.across, self.rows.clone());
         uniform_list("icons", rows.len().div_ceil(across), {
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
@@ -188,6 +192,14 @@ impl Browser {
         let p = cx.colors().clone();
         let (rows, tree) = (self.rows.clone(), self.view == View::Tree);
         let modes = rows.iter().any(|r| r.entry.mode.is_some());
+        // The columns, the gaps between them, and the space at the sides.
+        let least =
+            NAME + if modes {
+                400. + 5. * 12.
+            } else {
+                310. + 4. * 12.
+            } + 20.;
+        let narrow = self.width < least;
         let head = |label: &'static str, key: Key, cx: &mut Context<Self>| {
             let on = self.sort.key == key;
             let arrow = if self.sort.descending {
@@ -285,13 +297,17 @@ impl Browser {
         })
         .track_scroll(&self.scroll)
         .flex_1()
-        .py_1();
-        div()
+        .pt_1()
+        .pb(px(if narrow { 14. } else { 4. }));
+        let table = div()
             .flex()
             .flex_col()
             .size_full()
+            .min_w(px(least))
             .child(header)
-            .child(list)
+            .child(list);
+        sideways("table", &self.table_scroll)
+            .child(table)
             .into_any_element()
     }
 
@@ -385,12 +401,8 @@ impl Browser {
                 .child(list)
                 .children(state)
         });
-        div()
-            .id("columns")
+        sideways("columns", &self.columns_scroll)
             .flex()
-            .size_full()
-            .overflow_x_scroll()
-            .track_scroll(&self.columns_scroll)
             .children(columns.collect::<Vec<_>>())
             .into_any_element()
     }
@@ -425,14 +437,22 @@ impl Browser {
         let p = cx.colors().clone();
         let here = self.here();
         let last = here.len().saturating_sub(1);
-        let crumbs = here.iter().enumerate().flat_map(|(i, e)| {
+        // The path may take what the arrows leave, and the buttons unless they are below. When it
+        // is too long, the folders at its start give way to those near the current one.
+        let room = self.width - 115.;
+        let room = if room < 390. { room } else { room - 250. };
+        let skip = here.len().saturating_sub(((room / 48.) as usize).max(2));
+        let crumbs = here.iter().enumerate().skip(skip).flat_map(|(i, e)| {
             let trail = here[..=i].to_vec();
             let row = Row {
                 entry: e.clone(),
                 trail: Rc::new(here[..i].to_vec()),
                 depth: 0,
             };
-            let name: SharedString = e.name.clone().into();
+            let name: SharedString = match i == skip && i > 0 {
+                true => "…".into(),
+                false => e.name.clone().into(),
+            };
             let crumb = div()
                 .id(("crumb", i))
                 // The current folder keeps its name longest.
@@ -450,7 +470,7 @@ impl Browser {
                 .on_click(cx.listener(move |this, _, _, cx| this.go(trail.clone(), cx)));
             let crumb = drop_target(crumb, Some(row), &p, cx).into_any_element();
             let arrow = icon("chevron-right").size(px(12.)).text_color(p.faint);
-            (i > 0)
+            (i > skip)
                 .then(|| arrow.into_any_element())
                 .into_iter()
                 .chain([crumb])
@@ -460,9 +480,12 @@ impl Browser {
         div()
             .flex()
             .flex_none()
+            // In a narrow pane, the buttons on the right go below the path.
+            .flex_wrap()
             .items_center()
             .gap_1()
-            .h(px(44.))
+            .min_h(px(44.))
+            .py_1()
             .px_2()
             .border_b_1()
             .border_color(p.line)
@@ -495,34 +518,43 @@ impl Browser {
                 div()
                     .flex()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(140.))
                     .overflow_hidden()
                     .items_center()
                     .gap_0p5()
                     .children(crumbs),
             )
             .child(
-                icon_button("new-folder", "folder-plus", "New folder", true, cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.new_folder(window, cx))),
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .ml_auto()
+                    .child(
+                        icon_button("new-folder", "folder-plus", "New folder", true, cx).on_click(
+                            cx.listener(|this, _, window, cx| this.new_folder(window, cx)),
+                        ),
+                    )
+                    .child(
+                        icon_button("refresh", "refresh-cw", "Refresh", true, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                    )
+                    .child(self.sort_button(cx))
+                    .child(ui::separator(cx))
+                    .child(ui::segmented(
+                        "view",
+                        &[
+                            (View::Icons, "layout-grid", "Icons"),
+                            (View::List, "list", "List"),
+                            (View::Tree, "list-tree", "Tree"),
+                            (View::Columns, "columns-3", "Columns"),
+                        ],
+                        self.view,
+                        cx,
+                        move |view, _, _, cx| this.update(cx, |b, cx| b.set_view(view, cx)),
+                    )),
             )
-            .child(
-                icon_button("refresh", "refresh-cw", "Refresh", true, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            )
-            .child(self.sort_button(cx))
-            .child(ui::separator(cx))
-            .child(ui::segmented(
-                "view",
-                &[
-                    (View::Icons, "layout-grid", "Icons"),
-                    (View::List, "list", "List"),
-                    (View::Tree, "list-tree", "Tree"),
-                    (View::Columns, "columns-3", "Columns"),
-                ],
-                self.view,
-                cx,
-                move |view, _, _, cx| this.update(cx, |b, cx| b.set_view(view, cx)),
-            ))
     }
 
     fn sort_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -635,10 +667,10 @@ pub fn dropped(from: &Entity<Browser>, cx: &App) -> (Arc<dyn Provider>, Vec<Row>
 }
 
 impl Render for Browser {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.colors().clone();
         let content = match self.view {
-            View::Icons => self.icons(window, cx),
+            View::Icons => self.icons(cx),
             View::List | View::Tree => self.table(cx),
             View::Columns => self.columns(cx),
         };
@@ -646,7 +678,33 @@ impl Render for Browser {
             View::Columns => None,
             _ => self.state(self.current(), self.rows.is_empty(), cx),
         };
+        let aside = match self.view {
+            View::Icons => None,
+            View::List | View::Tree => Some(&self.table_scroll),
+            View::Columns => Some(&self.columns_scroll),
+        };
         let this = cx.entity();
+        // The first drawing does not know the width yet, and draws again.
+        let measure = canvas(
+            {
+                let this = this.downgrade();
+                move |bounds, window, cx| {
+                    let width = f32::from(bounds.size.width);
+                    if this.read_with(cx, |b, _| b.width == width).unwrap_or(true) {
+                        return;
+                    }
+                    window.defer(cx, move |_, cx| {
+                        let _ = this.update(cx, |b, cx| {
+                            b.width = width;
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
         let pane = div()
             .id("pane")
             .relative()
@@ -656,8 +714,18 @@ impl Render for Browser {
             .border_color(gpui::transparent_black())
             .child(content)
             .children(state)
+            .child(measure)
             .when(self.view != View::Columns, |b| {
                 b.vertical_scrollbar(&self.scroll)
+            })
+            .when_some(aside, |b, handle| {
+                // Always there when something is cut off: nothing else would tell.
+                b.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(Scrollbar::horizontal(handle).mode(ScrollbarMode::Always)),
+                )
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -692,6 +760,8 @@ impl Render for Browser {
             .on_action(cx.listener(|b, _: &Refresh, _, cx| b.refresh(cx)))
             .on_action(cx.listener(|b, _: &OpenSelected, window, cx| b.open(window, cx)))
             .on_action(cx.listener(|b, _: &Copy, _, cx| b.copy(cx)))
+            .on_action(cx.listener(|_, _: &CopyTo, _, cx| cx.emit(BrowserEvent::CopyTo)))
+            .on_action(cx.listener(|b, _: &CopyPath, _, cx| b.copy_path(cx)))
             .on_action(cx.listener(|b, _: &Paste, window, cx| b.paste(window, cx)))
             .on_action(cx.listener(|b, _: &Delete, window, cx| b.delete(window, cx)))
             .on_action(cx.listener(|b, _: &Rename, window, cx| b.rename(window, cx)))
@@ -725,6 +795,16 @@ impl Render for Browser {
             .child(self.toolbar(cx))
             .child(pane)
     }
+}
+
+/// Scrolls to the side only: the wheel up and down belongs to the lists inside.
+fn sideways(id: &'static str, handle: &ScrollHandle) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size_full()
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .track_scroll(handle)
 }
 
 /// The space beside a line. Lists give their lines a width, but no margins.

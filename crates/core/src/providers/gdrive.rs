@@ -647,6 +647,12 @@ impl Provider for Drive {
         Ok(true)
     }
 
+    /// Ids say nothing to people. The first folder only stands for all the drives.
+    fn path(&self, trail: &[Entry]) -> String {
+        let names = trail.iter().filter(|e| !e.id.is_empty());
+        names.map(|e| e.name.as_str()).collect::<Vec<_>>().join("/")
+    }
+
     fn download_name(&self, e: &Entry) -> String {
         let extension = e
             .mime

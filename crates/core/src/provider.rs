@@ -163,6 +163,12 @@ pub trait Provider: Send + Sync {
         entry.name.clone()
     }
 
+    /// The full path to show and copy, for the folders from the root down to an entry, and the
+    /// entry itself. Replace it when ids are not paths.
+    fn path(&self, trail: &[Entry]) -> String {
+        trail.last().map(|e| e.id.clone()).unwrap_or_default()
+    }
+
     /// Turns a name from elsewhere into one that can be stored here, and that cannot
     /// point outside the folder it is written to.
     fn clean_name(&self, name: &str) -> String {

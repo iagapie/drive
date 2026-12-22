@@ -81,6 +81,7 @@ These have a default that you replace when the storage can do better:
 | `usage` | Lists every subfolder |
 | `set_mode` | Fails. Set `can_set_mode` in `details` when you write it |
 | `removes_forever` | `true`. Return `false` when there is a trash |
+| `path` | The id of the entry. Replace it when ids are not paths: it is what *Copy path* gives |
 | `download_name`, `clean_name`, `ignores_case` | The name as it is, without `/`; case matters |
 | `has_shell`, `shell` | No terminal |
 

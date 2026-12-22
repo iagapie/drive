@@ -33,10 +33,23 @@ pub fn build(
     let can_paste = Browser::can_paste(cx);
     let paste = item("Paste", "clipboard-paste", Browser::paste).disabled(!can_paste);
     let new_folder = item("New folder", "folder-plus", Browser::new_folder);
+    let copy_path = item(
+        if entries.len() > 1 {
+            "Copy paths"
+        } else {
+            "Copy path"
+        },
+        "clipboard-copy",
+        |b, _, cx| b.copy_path(cx),
+    );
     let info = item("Properties", "info", Browser::properties);
     let mut menu = menu.min_w(gpui::px(200.));
     if entries.is_empty() {
-        menu = menu.item(new_folder).item(paste).separator();
+        menu = menu
+            .item(new_folder)
+            .item(paste)
+            .item(copy_path)
+            .separator();
         if shell {
             menu = menu.item(item("Open terminal", "terminal", |_, _, cx| {
                 cx.emit(BrowserEvent::OpenTerminal)
@@ -96,6 +109,10 @@ pub fn build(
     menu = menu
         .separator()
         .item(item("Copy", "copy", |b, _, cx| b.copy(cx)))
+        .item(item("Copy to…", "copy-plus", |_, _, cx| {
+            cx.emit(BrowserEvent::CopyTo)
+        }))
+        .item(copy_path)
         .item(paste)
         .item(item("Rename", "pencil", Browser::rename).disabled(!one))
         .item(new_folder);

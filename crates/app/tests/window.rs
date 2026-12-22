@@ -9,8 +9,8 @@ use drive_app::{Settings, Workspace};
 use drive_core::profile::{Secrets, Store};
 use gpui::{
     AnyWindowHandle, ExternalPaths, FileDropEvent, HeadlessAppContext, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, prelude::*,
-    px, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta,
+    ScrollEvent, point, prelude::*, px, size,
 };
 use gpui_component::Root;
 
@@ -161,6 +161,15 @@ impl Driver {
         }
     }
 
+    fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32) {
+        self.moved(x, y, None);
+        self.event(PlatformInput::Scroll(ScrollEvent {
+            position: point(px(x), px(y)),
+            delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
+            ..Default::default()
+        }));
+    }
+
     /// Takes a picture half way when it gets a path.
     fn drag(&mut self, x: f32, y: f32, to_x: f32, to_y: f32, picture: Option<&str>) {
         let none = Modifiers::none();
@@ -271,6 +280,32 @@ fn handles_files() {
     d.wait(300);
     exists("tree");
 
+    // Two folders next to each other: what is dragged from one side to the other is copied.
+    d.key(&format!("{command}-2 {command}-\\"));
+    d.wait(300);
+    let (first, second, third) = (198. + top, 226. + top, 254. + top);
+    d.click(800., second, MouseButton::Left, 2, Modifiers::none());
+    d.wait(300);
+    d.drag(340., first, 900., 500., None);
+    d.wait(400);
+    exists("new/Folder/a.txt");
+
+    d.click(340., third, MouseButton::Left, 1, Modifiers::none());
+    d.key(&format!("{command}-alt-c"));
+    let copied = d.cx.update(|cx| cx.read_from_clipboard()).unwrap();
+    let path = home.join("tree").display().to_string();
+    assert_eq!(copied.text(), Some(path));
+
+    // “Copy to…” starts in the same folder; a click goes into “new”.
+    d.key(&format!("{command}-shift-c"));
+    d.wait(400);
+    d.click(600., 214., MouseButton::Left, 1, Modifiers::none());
+    d.wait(300);
+    d.key("enter");
+    d.wait(400);
+    exists("new/tree");
+    d.key(&format!("{command}-\\"));
+
     // Hides the sidebar, shows the logs, and back.
     d.key(&format!("{command}-b {command}-j"));
     d.wait(300);
@@ -302,6 +337,7 @@ fn play(script: &str) {
                     c.to_string()
                 })
             }),
+            "wheel" => d.wheel(n[0], n[1], n[2], n[3]),
             "sh" => drop(
                 std::process::Command::new("sh")
                     .arg("-c")

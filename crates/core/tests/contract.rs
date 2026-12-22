@@ -55,6 +55,10 @@ async fn contract(p: Arc<dyn Provider>, home: Option<&str>) {
     let name = format!("drive test {:08x}", rand::random::<u32>());
     let root = provider::mkdir(p, home, &name).await.unwrap();
     assert!(root.is_dir());
+    let mut trail = start.clone();
+    trail.push(root.clone());
+    let path = p.path(&trail);
+    assert!(path.trim_end_matches('/').ends_with(&name), "{path}");
     assert!(
         provider::mkdir(p, home, &name).await.is_err(),
         "the name is taken"

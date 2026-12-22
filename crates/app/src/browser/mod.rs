@@ -40,6 +40,8 @@ actions!(
         OpenSelected,
         SelectAll,
         Copy,
+        CopyPath,
+        CopyTo,
         Paste,
         Delete,
         Rename,
@@ -97,12 +99,14 @@ pub struct Dragged(pub gpui::Entity<Browser>);
 pub enum BrowserEvent {
     OpenTab(Vec<Entry>),
     OpenTerminal,
+    /// The user wants to choose where the selection is copied to.
+    CopyTo,
     /// The folder changed, and with it the title of the tab.
     Moved,
 }
 
 /// The folders from the root to one of them.
-type Trail = Rc<Vec<Entry>>;
+pub type Trail = Rc<Vec<Entry>>;
 
 #[derive(Clone)]
 pub struct Row {
@@ -124,7 +128,7 @@ struct Folder {
 pub struct Browser {
     pub source: Source,
     pub provider: Arc<dyn Provider>,
-    path: Trail,
+    pub path: Trail,
     back: Vec<Trail>,
     forward: Vec<Trail>,
     /// Listed folders by id: the current one, those above it and the expanded ones.
@@ -144,13 +148,16 @@ pub struct Browser {
     pressed_selected: bool,
     /// The right press that is being handled was on a row.
     right_on_row: bool,
-    /// How many icons fit next to each other; set while drawing.
+    /// How wide the view is; set while drawing.
+    width: f32,
+    /// How many icons fit next to each other.
     across: usize,
     /// Local copies for dragging out, of these entries.
     staged: Option<(Vec<Entry>, Staged)>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     columns_scroll: ScrollHandle,
+    table_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -217,11 +224,13 @@ impl Browser {
             hidden: settings.hidden_files,
             pressed_selected: false,
             right_on_row: false,
+            width: 0.,
             across: 1,
             staged: None,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             columns_scroll: ScrollHandle::new(),
+            table_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         this.show(cx);
@@ -453,7 +462,7 @@ impl Browser {
             .collect()
     }
 
-    fn selected_entries(&self) -> Vec<Entry> {
+    pub fn selected_entries(&self) -> Vec<Entry> {
         self.selection()
             .into_iter()
             .map(|r| r.entry.clone())
@@ -666,6 +675,23 @@ impl Browser {
             provider: self.provider.clone(),
             entries,
         })));
+    }
+
+    /// The full paths as text: one on every line. Without a selection, the folder's own.
+    fn copy_path(&mut self, cx: &mut Context<Self>) {
+        let mut paths: Vec<_> = self
+            .selection()
+            .into_iter()
+            .map(|r| {
+                let mut trail = r.trail.to_vec();
+                trail.push(r.entry.clone());
+                self.provider.path(&trail)
+            })
+            .collect();
+        if paths.is_empty() {
+            paths.push(self.provider.path(&self.path));
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(paths.join("\n")));
     }
 
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -3,6 +3,7 @@
 mod browser;
 mod connect;
 mod connection_dialog;
+mod copy_to;
 mod dialogs;
 mod logs;
 mod open_with;
@@ -149,6 +150,8 @@ fn keys(cx: &mut App) {
         KeyBinding::new(command!("n"), w::NewConnection, all),
         KeyBinding::new(command!("b"), w::ToggleSidebar, all),
         KeyBinding::new(command!("j"), w::ToggleLogs, all),
+        KeyBinding::new(command!("\\"), w::ToggleSplit, all),
+        KeyBinding::new("f6", w::OtherPane, all),
         KeyBinding::new(command!("["), b::Back, here),
         KeyBinding::new(command!("]"), b::Forward, here),
         KeyBinding::new("alt-left", b::Back, here),
@@ -162,6 +165,8 @@ fn keys(cx: &mut App) {
         KeyBinding::new(command!("a"), b::SelectAll, here),
         KeyBinding::new("escape", b::ClearSelection, here),
         KeyBinding::new(command!("c"), b::Copy, here),
+        KeyBinding::new(command!("shift-c"), b::CopyTo, here),
+        KeyBinding::new(command!("alt-c"), b::CopyPath, here),
         KeyBinding::new(command!("v"), b::Paste, here),
         KeyBinding::new(command!("backspace"), b::Delete, here),
         KeyBinding::new("delete", b::Delete, here),
@@ -196,6 +201,8 @@ fn keys(cx: &mut App) {
         KeyBinding::new("ctrl-n", gpui::NoAction, shell),
         KeyBinding::new("ctrl-b", gpui::NoAction, shell),
         KeyBinding::new("ctrl-j", gpui::NoAction, shell),
+        KeyBinding::new("ctrl-\\", gpui::NoAction, shell),
+        KeyBinding::new("f6", gpui::NoAction, shell),
     ]);
 }
 
@@ -217,6 +224,8 @@ fn menus(cx: &mut App) {
         ]),
         Menu::new("Edit").items([
             MenuItem::action("Copy", b::Copy),
+            MenuItem::action("Copy to…", b::CopyTo),
+            MenuItem::action("Copy path", b::CopyPath),
             MenuItem::action("Paste", b::Paste),
             MenuItem::action("Select all", b::SelectAll),
         ]),
@@ -229,6 +238,8 @@ fn menus(cx: &mut App) {
             MenuItem::action("Show or hide hidden files", b::ToggleHidden),
             MenuItem::action("Refresh", b::Refresh),
             MenuItem::separator(),
+            MenuItem::action("Split or join", w::ToggleSplit),
+            MenuItem::action("Other side", w::OtherPane),
             MenuItem::action("Show or hide sidebar", w::ToggleSidebar),
             MenuItem::action("Show or hide logs", w::ToggleLogs),
         ]),

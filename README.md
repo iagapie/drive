@@ -56,10 +56,18 @@ To build Drive with a client included, set `DRIVE_GOOGLE_CLIENT_ID` and
 
 ## Using it
 
+![A tab split between this computer and a server, with a folder dragged across](docs/screenshot-split.png)
+
 - **Views**: icons, list, tree and columns. Click a column title to sort, or use the sort button.
 - **Tabs**: open a folder in a new tab from its menu. Dropping files on a tab copies them there.
-- **Right-click** for Open, Open with, Copy, Paste, Rename, New folder, Download to, Delete and
-  Properties. Properties shows the size of a folder, adding it up while you watch, and the
+- **Split a tab** with the button at the right of the tabs, and drag files from one side to the
+  other. The sidebar opens places and connections in the side you used last, so each side can be
+  on a different server. Drag the border between them to resize.
+- **Copy to…** lets you choose a connection and a folder on it. It connects first when needed.
+- **Copy path** puts the full path on the clipboard: `/var/www/index.html`, `bucket/photos/a.jpg`,
+  or `My Drive/Photos/a.jpg`.
+- **Right-click** for Open, Open with, Copy, Copy to, Copy path, Paste, Rename, New folder,
+  Download to, Delete and Properties. Properties shows the size of a folder, adding it up while you watch, and the
   permissions, which you can change.
 - **Drag and drop always copies**, between folders, tabs, connections and other apps. When a name
   is taken you choose: replace, keep both or skip.
@@ -81,12 +89,14 @@ To build Drive with a client included, set `DRIVE_GOOGLE_CLIENT_ID` and
 | ⌘[ ⌘] | Back, forward |
 | Arrows, with ⇧ to extend, ⌘A | Select |
 | ⌘C ⌘V | Copy, paste |
+| ⌘⇧C, ⌘⌥C | Copy to…, copy path |
 | F2, ⌘⇧N, ⌘⌫ | Rename, new folder, delete |
 | ⌘I | Properties |
 | ⌘1 … ⌘4 | Icons, list, tree, columns |
 | ⌘⇧. | Hidden files |
 | ⌘R | Refresh |
 | ⌘T, ⌘W, Ctrl+Tab | New tab, close tab, next tab |
+| ⌘\, F6 | Split the tab or join it, other side |
 | ⌘N | New connection |
 | ⌘B, ⌘J | Sidebar, logs |
 
