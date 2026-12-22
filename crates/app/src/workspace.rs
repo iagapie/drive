@@ -6,11 +6,11 @@ use anyhow::{Result, anyhow};
 use drive_core::{Entry, Provider, profile::Profile, providers::local, watched::Watched};
 use gpui::{
     AnyElement, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, Global, IntoElement,
-    MouseButton, ObjectFit, Render, SharedString, Subscription, Task, Window, actions, div, img,
-    prelude::*, px, relative,
+    MouseButton, NavigationDirection, ObjectFit, Render, SharedString, Subscription, Task, Window,
+    actions, div, img, prelude::*, px, relative,
 };
 use gpui_component::{
-    Icon, WindowExt,
+    WindowExt,
     input::{Input, InputState},
     menu::{ContextMenuExt, PopupMenuItem},
     scroll::ScrollableElement,
@@ -25,7 +25,7 @@ use crate::{
     terminal::Terminal,
     theme::{self, Colors},
     transfers::{Transfers, hub, toast_error},
-    ui::{self, Look, icon, icon_button},
+    ui::{self, Look, Slide, icon, icon_button},
 };
 
 actions!(
@@ -89,6 +89,10 @@ struct Tab {
     focused: usize,
     /// How much of the width the left one of two gets.
     ratio: f32,
+    /// How far the second pane is open.
+    slide: Slide,
+    /// A closed pane while it slides away, and its side.
+    leaving: Option<(usize, Pane)>,
 }
 
 impl Tab {
@@ -97,6 +101,8 @@ impl Tab {
             panes: vec![pane],
             focused: 0,
             ratio: 0.5,
+            slide: Slide::new(false),
+            leaving: None,
         }
     }
 
@@ -108,8 +114,9 @@ impl Tab {
         self.panes.len() > 1
     }
 
-    fn remove(&mut self, pane: usize) {
-        self.panes.remove(pane);
+    fn remove(&mut self, pane: usize, cx: &App) {
+        self.leaving = Some((pane, self.panes.remove(pane)));
+        self.slide.set(false, cx);
         self.focused = 0;
     }
 }
@@ -123,6 +130,8 @@ pub struct Workspace {
     filter: Entity<InputState>,
     transfers: Entity<Transfers>,
     logs: Option<Entity<Logs>>,
+    sidebar_slide: Slide,
+    logs_slide: Slide,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -183,6 +192,8 @@ impl Workspace {
             filter,
             transfers,
             logs: None,
+            sidebar_slide: Slide::new(!cx.global::<Settings>().sidebar_hidden),
+            logs_slide: Slide::new(false),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -313,11 +324,15 @@ impl Workspace {
         let tab = &mut self.tabs[self.active];
         tab.panes.push(pane);
         tab.focused = 1;
+        if tab.leaving.take().is_none() {
+            tab.slide = Slide::new(false);
+        }
+        tab.slide.set(true, cx);
         self.activate(self.active, window, cx);
     }
 
     fn close_pane(&mut self, tab: usize, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.tabs[tab].remove(pane);
+        self.tabs[tab].remove(pane, cx);
         self.activate(self.active, window, cx);
     }
 
@@ -615,6 +630,7 @@ impl Workspace {
         self.connections.remove(id);
         self.tabs.retain_mut(|t| {
             t.panes.retain(|p| p.source.id != id);
+            t.leaving = None;
             t.focused = t.focused.min(t.panes.len().saturating_sub(1));
             !t.panes.is_empty()
         });
@@ -698,7 +714,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(28.))
+            .h(px(32.))
             .mx_1p5()
             .px_2()
             .rounded(px(8.))
@@ -774,7 +790,7 @@ impl Workspace {
                             run: fn(&mut Self, &str, &mut Window, &mut Context<Self>)| {
                     let (this, id) = (this.clone(), id.clone());
                     PopupMenuItem::new(label)
-                        .icon(Icon::empty().path(format!("icons/{image}.svg")))
+                        .icon(ui::menu_icon(image))
                         .on_click(move |_, window, cx| {
                             this.update(cx, |this, cx| run(this, &id, window, cx))
                         })
@@ -947,13 +963,17 @@ impl Workspace {
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         Settings::change(cx, |s| s.sidebar_hidden = !s.sidebar_hidden);
+        let open = !cx.global::<Settings>().sidebar_hidden;
+        self.sidebar_slide.set(open, cx);
+        cx.notify();
     }
 
     fn toggle_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.logs = match self.logs {
-            Some(_) => None,
-            None => Some(cx.new(|cx| Logs::new(window, cx))),
-        };
+        let open = !self.logs_slide.is_open();
+        if open && self.logs.is_none() {
+            self.logs = Some(cx.new(|cx| Logs::new(window, cx)));
+        }
+        self.logs_slide.set(open, cx);
         cx.notify();
     }
 
@@ -1004,7 +1024,7 @@ impl Workspace {
             Some(Content::Files(b)) => b.read(cx).summary(),
             _ => String::new(),
         };
-        let open = self.logs.is_some();
+        let open = self.logs_slide.is_open();
         div()
             .flex()
             .flex_none()
@@ -1157,9 +1177,10 @@ impl Workspace {
             .enumerate()
             .map(|(i, t)| self.tab(i, t, cx).into_any_element())
             .collect();
-        let hidden = cx.global::<Settings>().sidebar_hidden;
+        let sidebar = self.sidebar_slide.at(cx);
+        let width = cx.global::<Settings>().sidebar * sidebar;
         // Without the sidebar, the buttons of the window are over the tabs.
-        let buttons = hidden && cfg!(target_os = "macos") && !window.is_fullscreen();
+        let buttons = width < 76. && cfg!(target_os = "macos") && !window.is_fullscreen();
         drag_window(div().id("tabs"))
             .flex()
             .flex_none()
@@ -1167,12 +1188,14 @@ impl Workspace {
             .gap_1()
             .h(px(44.))
             .px_2()
-            .when(buttons, |b| b.pl(px(84.)))
+            .when(buttons, |b| b.pl(px(84. - width)))
             .border_b_1()
             .border_color(p.line)
-            .when(hidden, |b| {
+            .when(sidebar < 1., |b| {
                 b.child(
                     icon_button("show", "panel-left-open", "Show sidebar", true, cx)
+                        .overflow_hidden()
+                        .w(px(28. * (1. - sidebar)))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                 )
             })
@@ -1205,7 +1228,7 @@ impl Workspace {
     }
 
     /// The tab in front: its files or terminal, or two of them next to each other.
-    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.colors().clone();
         let show = |content: &Content| match content {
             Content::Files(b) => b.clone().into_any_element(),
@@ -1221,12 +1244,26 @@ impl Workspace {
                 .child("Choose a place or a connection on the left.")
                 .into_any_element();
         };
-        if !tab.is_split() {
-            return show(&tab.pane().content);
-        }
+        // What is drawn: the side, the pane, and its place in the tab unless it is leaving.
+        let live = |i: usize| (&tab.panes[i], Some(i));
+        let (sides, moving) = match &tab.leaving {
+            Some((0, pane)) => ([(pane, None), live(0)], 0),
+            Some((_, pane)) => ([live(0), (pane, None)], 1),
+            None if tab.is_split() => ([live(0), live(1)], 1),
+            None => return show(&tab.pane().content),
+        };
+        let open = tab.slide.step(window, cx);
+        let left = match moving {
+            0 => tab.ratio * open,
+            _ => 1. - (1. - tab.ratio) * open,
+        };
+        // The moving side keeps its full width, and the window cuts it.
+        let sidebar = cx.global::<Settings>().sidebar * self.sidebar_slide.at(cx);
+        let whole = f32::from(window.viewport_size().width) - sidebar;
+        let full = whole * [tab.ratio, 1. - tab.ratio][moving];
         let index = self.active;
-        let panes = tab.panes.iter().enumerate().map(|(i, pane)| {
-            let on = i == tab.focused;
+        let panes = sides.into_iter().enumerate().map(|(side, (pane, at))| {
+            let on = at == Some(tab.focused);
             let accent = pane.source.color.unwrap_or(p.accent);
             // Two folders look alike: this says which connection each one is on.
             let head = div()
@@ -1234,7 +1271,8 @@ impl Workspace {
                 .flex_none()
                 .items_center()
                 .gap_2()
-                .h(px(28.))
+                .overflow_hidden()
+                .h(px(if side == moving { 28. } else { 28. * open }))
                 .pl_3()
                 .pr_1()
                 .border_t_2()
@@ -1256,45 +1294,61 @@ impl Workspace {
                 .child(
                     icon_button("close-pane", "x", "Close this side", true, cx)
                         .size(px(20.))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.close_pane(index, i, window, cx)
-                        })),
+                        .when_some(at, |b, i| {
+                            b.on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_pane(index, i, window, cx)
+                            }))
+                        }),
                 );
-            div()
-                .id(("pane", i))
+            let body = div()
                 .flex()
                 .flex_col()
                 .h_full()
+                .map(|b| match side == moving && open < 1. {
+                    true => b.flex_none().w(px(full)),
+                    false => b.w_full(),
+                })
+                .child(head)
+                .child(div().flex_1().min_h_0().child(show(&pane.content)));
+            div()
+                .id(("pane", side))
+                .flex()
+                .h_full()
                 .min_w_0()
-                .map(|b| match i {
-                    0 => b.flex_none().w(relative(tab.ratio)),
+                .overflow_hidden()
+                .map(|b| match side {
+                    0 => b.flex_none().justify_end().w(relative(left)),
                     _ => b.flex_1().border_l_1().border_color(p.line),
                 })
-                .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
-                    if let Some(tab) = this.tabs.get_mut(index)
-                        && tab.focused != i
-                    {
-                        tab.focused = i;
-                        this.activate(index, window, cx);
-                    }
-                }))
-                .child(head)
-                .child(div().flex_1().min_h_0().child(show(&pane.content)))
+                .when_some(at, |b, i| {
+                    b.capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+                        if let Some(tab) = this.tabs.get_mut(index)
+                            && tab.is_split()
+                            && tab.focused != i
+                        {
+                            tab.focused = i;
+                            this.activate(index, window, cx);
+                        }
+                    }))
+                })
+                .child(body)
         });
         div()
             .relative()
             .flex()
             .size_full()
             .children(panes.collect::<Vec<_>>())
-            .child(
-                edge("split-edge", Edge::Split)
-                    .top_0()
-                    .bottom_0()
-                    .left(relative(tab.ratio))
-                    .ml(px(-3.))
-                    .w(px(6.))
-                    .cursor_col_resize(),
-            )
+            .when(open == 1., |b| {
+                b.child(
+                    edge("split-edge", Edge::Split)
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(tab.ratio))
+                        .ml(px(-3.))
+                        .w(px(6.))
+                        .cursor_col_resize(),
+                )
+            })
             .into_any_element()
     }
 
@@ -1314,14 +1368,17 @@ impl Workspace {
         let logs = self.logs.clone()?;
         let whole = f32::from(window.viewport_size().height);
         let height = cx.global::<Settings>().logs.unwrap_or(whole / 3.);
+        let height = height.clamp(LOGS_LEAST, (whole * 0.8).max(LOGS_LEAST));
+        let open = self.logs_slide.step(window, cx);
         Some(
             div()
                 .relative()
                 .flex_none()
-                .h(px(height.clamp(LOGS_LEAST, (whole * 0.8).max(LOGS_LEAST))))
+                .h(px(height * open))
+                .when(open < 1., |b| b.overflow_hidden())
                 .border_t_1()
                 .border_color(cx.colors().line)
-                .child(logs)
+                .child(div().h(px(height)).child(logs))
                 .child(
                     edge("logs-edge", Edge::Logs)
                         .left_0()
@@ -1384,9 +1441,28 @@ impl Focusable for Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.colors().clone();
-        let content = self.content(cx);
-        let shown = !cx.global::<Settings>().sidebar_hidden;
-        let sidebar = shown.then(|| self.sidebar(cx).into_any_element());
+        // What has slid away is gone.
+        if !self.logs_slide.is_open() && self.logs_slide.at(cx) == 0. {
+            self.logs = None;
+        }
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            if i != self.active || tab.slide.at(cx) == 0. {
+                tab.leaving = None;
+            }
+        }
+        let content = self.content(window, cx);
+        let open = self.sidebar_slide.step(window, cx);
+        let width = cx.global::<Settings>().sidebar * open;
+        let sidebar = (open > 0.).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .justify_end()
+                .overflow_hidden()
+                .w(px(width))
+                .h_full()
+                .child(self.sidebar(cx))
+        });
         let tabs = self.tab_bar(window, cx).into_any_element();
         let logs = self.log_panel(window, cx);
         let status = self.status(cx).into_any_element();
@@ -1417,6 +1493,24 @@ impl Render for Workspace {
                 cx.listener(|this, _: &ToggleSplit, window, cx| this.toggle_split(window, cx)),
             )
             .on_action(cx.listener(|this, _: &OtherPane, window, cx| this.other_pane(window, cx)))
+            // The side buttons of a mouse. A pane under the pointer has already become the used one.
+            .map(|b| {
+                let buttons = [
+                    (NavigationDirection::Back, false),
+                    (NavigationDirection::Forward, true),
+                ];
+                buttons.into_iter().fold(b, |b, (direction, forward)| {
+                    b.on_mouse_down(
+                        MouseButton::Navigate(direction),
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(Content::Files(b)) = this.front().map(|t| &t.pane().content)
+                            {
+                                b.update(cx, |b, cx| b.step(forward, cx));
+                            }
+                        }),
+                    )
+                })
+            })
             .on_drag_move::<Edge>(cx.listener(|this, e: &DragMoveEvent<Edge>, window, cx| {
                 let (size, mouse) = (window.viewport_size(), e.event.position);
                 match e.drag(cx) {
@@ -1477,7 +1571,7 @@ impl Render for Workspace {
                             .children(logs)
                             .child(status),
                     )
-                    .when(shown, |b| b.child(Self::sidebar_edge(cx))),
+                    .when(open == 1., |b| b.child(Self::sidebar_edge(cx))),
             )
             .child(self.transfers.clone())
     }

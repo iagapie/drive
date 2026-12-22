@@ -86,7 +86,7 @@ To build Drive with a client included, set `DRIVE_GOOGLE_CLIENT_ID` and
 | Keys (Ctrl instead of ⌘ on Linux and Windows) | |
 | --- | --- |
 | ⏎, ⌘↓ / ⌘↑, ⌫ | Open / enclosing folder |
-| ⌘[ ⌘] | Back, forward |
+| ⌘[ ⌘], side buttons of the mouse | Back, forward |
 | Arrows, with ⇧ to extend, ⌘A | Select |
 | ⌘C ⌘V | Copy, paste |
 | ⌘⇧C, ⌘⌥C | Copy to…, copy path |

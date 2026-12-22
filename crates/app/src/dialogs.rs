@@ -42,6 +42,8 @@ pub fn frame(
                 .flex()
                 .flex_col()
                 .text_color(p.fg)
+                .text_size(px(13.))
+                .line_height(px(18.))
                 .child(
                     div()
                         .px_4()

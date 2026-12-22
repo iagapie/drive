@@ -1,17 +1,10 @@
 //! The right-click menu.
 
 use gpui::{Context, Entity, Window};
-use gpui_component::{
-    Icon,
-    menu::{PopupMenu, PopupMenuItem},
-};
+use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
 use super::{Browser, BrowserEvent};
-use crate::{open_with, workspace::LOCAL};
-
-fn icon(name: &str) -> Icon {
-    Icon::empty().path(format!("icons/{name}.svg"))
-}
+use crate::{open_with, ui::menu_icon as icon, workspace::LOCAL};
 
 pub fn build(
     browser: &Entity<Browser>,

@@ -9,8 +9,8 @@ use drive_app::{Settings, Workspace};
 use drive_core::profile::{Secrets, Store};
 use gpui::{
     AnyWindowHandle, ExternalPaths, FileDropEvent, HeadlessAppContext, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta,
-    ScrollEvent, point, prelude::*, px, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, PlatformInput,
+    ScrollDelta, ScrollEvent, point, prelude::*, px, size,
 };
 use gpui_component::Root;
 
@@ -36,6 +36,8 @@ const OS: gpui::OperatingSystem = if cfg!(target_os = "macos") {
     gpui::OperatingSystem::Linux
 };
 const TITLE_BAR: f32 = 34.;
+const BACK: MouseButton = MouseButton::Navigate(NavigationDirection::Back);
+const FORWARD: MouseButton = MouseButton::Navigate(NavigationDirection::Forward);
 
 struct Driver {
     cx: HeadlessAppContext,
@@ -178,13 +180,13 @@ impl Driver {
         self.moved(x + 10., y + 10., Some(MouseButton::Left));
         self.moved(to_x, to_y, Some(MouseButton::Left));
         if let Some(path) = picture {
-            self.shot(path);
+            self.shot(path, 300);
         }
         self.up(to_x, to_y, MouseButton::Left, 1, none);
     }
 
-    fn shot(&mut self, path: &str) {
-        self.wait(300);
+    fn shot(&mut self, path: &str, wait: u64) {
+        self.wait(wait);
         self.cx
             .capture_screenshot(self.window)
             .unwrap()
@@ -280,6 +282,19 @@ fn handles_files() {
     d.wait(300);
     exists("tree");
 
+    // The side buttons of a mouse.
+    d.click(400., folder, MouseButton::Left, 2, Modifiers::none());
+    d.wait(300);
+    d.click(700., 500., BACK, 1, Modifiers::none());
+    d.click(700., 500., FORWARD, 1, Modifiers::none());
+    d.wait(300);
+    d.key(&format!("{command}-alt-c"));
+    let copied = d.cx.update(|cx| cx.read_from_clipboard()).unwrap();
+    let path = home.join("Folder").display().to_string();
+    assert_eq!(copied.text(), Some(path));
+    d.click(700., 500., BACK, 1, Modifiers::none());
+    d.wait(300);
+
     // Two folders next to each other: what is dragged from one side to the other is copied.
     d.key(&format!("{command}-2 {command}-\\"));
     d.wait(300);
@@ -345,7 +360,11 @@ fn play(script: &str) {
                     .status(),
             ),
             "wait" => d.wait(n[0] as u64),
-            "shot" => d.shot(rest),
+            "shot" => d.shot(rest, 300),
+            // Without the wait, for what moves.
+            "snap" => d.shot(rest, 0),
+            "back" => d.click(n[0], n[1], BACK, 1, none),
+            "forward" => d.click(n[0], n[1], FORWARD, 1, none),
             _ => panic!("{line}?"),
         }
     }

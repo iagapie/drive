@@ -287,7 +287,7 @@ impl Browser {
         self.show(cx);
     }
 
-    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+    pub fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let (from, to) = match forward {
             true => (&mut self.forward, &mut self.back),
             false => (&mut self.back, &mut self.forward),

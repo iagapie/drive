@@ -1,13 +1,66 @@
 //! Small pieces of interface used everywhere, in Quire's proportions.
 
+use std::time::{Duration, Instant};
+
 use drive_core::Entry;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Hsla, SharedString, Stateful, Svg, Window, div,
     prelude::*, px, svg,
 };
-use gpui_component::tooltip::Tooltip;
+use gpui_component::{Icon, tooltip::Tooltip};
 
 use crate::{sort::extension, theme::Colors};
+
+/// How far something is open, while it opens or closes: 0 is closed, 1 is open.
+pub struct Slide {
+    from: f32,
+    to: f32,
+    since: Option<Instant>,
+}
+
+impl Slide {
+    pub fn new(open: bool) -> Self {
+        let to = f32::from(u8::from(open));
+        Self {
+            from: to,
+            to,
+            since: None,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.to == 1.
+    }
+
+    /// Starts from where it is, also half way.
+    pub fn set(&mut self, open: bool, cx: &App) {
+        self.from = self.at(cx);
+        self.to = f32::from(u8::from(open));
+        self.since = Some(cx.background_executor().now());
+    }
+
+    pub fn at(&self, cx: &App) -> f32 {
+        const TIME: Duration = Duration::from_millis(200);
+        let passed = match self.since {
+            Some(since) if !cx.reduce_motion() => cx.background_executor().now() - since,
+            _ => TIME,
+        };
+        if passed >= TIME {
+            return self.to;
+        }
+        let left = 1. - passed.as_secs_f32() / TIME.as_secs_f32();
+        self.to + (self.from - self.to) * left.powi(3)
+    }
+
+    /// The same, and draws the view again until it is there.
+    pub fn step(&self, window: &Window, cx: &App) -> f32 {
+        let at = self.at(cx);
+        if at != self.to {
+            window.request_animation_frame();
+        }
+        at
+    }
+}
 
 /// A Lucide icon by name.
 pub fn icon(name: &str) -> Svg {
@@ -15,6 +68,13 @@ pub fn icon(name: &str) -> Svg {
         .path(format!("icons/{name}.svg"))
         .size(px(15.))
         .flex_none()
+}
+
+/// The same for a menu item, which would make it smaller.
+pub fn menu_icon(name: &str) -> Icon {
+    Icon::empty()
+        .path(format!("icons/{name}.svg"))
+        .size(px(15.))
 }
 
 /// The icon of a file or folder, and its color.

@@ -82,6 +82,11 @@ fn start(cx: &mut App) -> anyhow::Result<()> {
     let store = Store::open(config_dir()?.join("connections.json"), Box::new(Keychain))?;
     setup(store, Settings::load(), cx)?;
     menus(cx);
+    // shortcut: only macOS is asked, once; GPUI does not tell what the other systems prefer.
+    #[cfg(target_os = "macos")]
+    cx.set_reduce_motion(
+        objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion(),
+    );
     cx.on_app_quit(|cx| {
         Settings::save(cx);
         async {}

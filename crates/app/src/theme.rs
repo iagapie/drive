@@ -1,6 +1,7 @@
 //! Quire's look. Its glass panels blur a colorful background; GPUI cannot blur inside a
 //! window, but that background is made of soft gradients, so plain translucent panels over
-//! a picture of it come out the same. Menus and dialogs float over text and are opaque.
+//! a picture of it come out the same. Menus and dialogs float over text, which must not show
+//! through: they are almost opaque.
 
 use std::sync::Arc;
 
@@ -57,7 +58,7 @@ fn light() -> Palette {
         panel: c(0xffffff, 0.42),
         sunken: c(0x0f172a, 0.045),
         raised: c(0xffffff, 0.74),
-        float: c(0xfdfdfe, 1.),
+        float: c(0xfdfdfe, 0.95),
         hover: c(0x0f172a, 0.05),
         active: c(0x0f172a, 0.085),
         line: c(0x0f172a, 0.09),
@@ -89,7 +90,7 @@ fn dark() -> Palette {
         panel: c(0x1e1f26, 0.42),
         sunken: c(0xffffff, 0.045),
         raised: c(0x282932, 0.74),
-        float: c(0x23242b, 1.),
+        float: c(0x23242b, 0.95),
         hover: c(0xffffff, 0.065),
         active: c(0xffffff, 0.105),
         line: c(0xffffff, 0.085),
@@ -176,7 +177,8 @@ pub fn apply(cx: &mut App) {
         cx,
     );
     Theme::update(cx, |theme| {
-        theme.font_size = px(13.);
+        // The unit of all paddings, and of the text and the items of menus.
+        theme.font_size = px(16.);
         theme.radius = px(8.);
         theme.radius_lg = px(14.);
         let t = &mut theme.colors;
