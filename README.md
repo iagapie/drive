@@ -113,7 +113,7 @@ and W there.
 
 ## Installing
 
-Get the file for your system from the releases page.
+Get the file for your system from the [releases page](https://github.com/iagapie/drive/releases).
 
 - **Linux** (amd64, arm64): `.deb`, `.rpm`, or the `.AppImage`, which runs without installing. A
   working Vulkan driver is needed.
