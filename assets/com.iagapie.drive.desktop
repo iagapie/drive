@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Drive
+Comment=Browse S3, Google Drive, FTP, SFTP and SSH
+Exec=drive
+Icon=drive
+Terminal=false
+Categories=Utility;FileManager;
+StartupWMClass=com.iagapie.drive

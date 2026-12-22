@@ -1,0 +1,22 @@
+name: Set up the Drive toolchain
+description: Rust with a build cache, and the libraries GPUI needs on Linux.
+
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends \
+          build-essential clang cmake pkg-config libfontconfig-dev libwayland-dev \
+          libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev \
+          libxkbcommon-x11-dev libdbus-1-dev
+
+    # Every runner has rustup.
+    - shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal -c clippy
+        rustup default stable
+
+    - uses: Swatinem/rust-cache@v2

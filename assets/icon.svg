@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Drive app icon: an open folder with drives in it. A sibling of Quire's. -->
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="38%" r="70%">
+      <stop offset="0" stop-color="#1D2027"/>
+      <stop offset="1" stop-color="#121418"/>
+    </radialGradient>
+  </defs>
+  <!-- Background tile (macOS grid: 824pt body, 100pt margin) -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#glow)"/>
+  <rect x="101" y="101" width="822" height="822" rx="185" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="2"/>
+  <g transform="rotate(-6 512 512)">
+    <!-- Back of the folder -->
+    <path d="M262,300 H424 Q444,300 456,316 L484,352 H762 A36,36 0 0 1 798,388 V690 H226 V336 A36,36 0 0 1 262,300 Z" fill="#0E9F6E"/>
+    <!-- A sheet -->
+    <rect x="272" y="392" width="480" height="240" rx="22" fill="#EFE9DD"/>
+    <!-- Front -->
+    <path d="M226,470 H798 V704 A36,36 0 0 1 762,740 H262 A36,36 0 0 1 226,704 Z" fill="#34D399"/>
+    <!-- Two places, as in the sidebar -->
+    <g fill="#121418">
+      <rect x="288" y="544" width="56" height="30" rx="15"/>
+      <rect x="288" y="630" width="56" height="30" rx="15"/>
+    </g>
+    <rect x="364" y="544" width="250" height="30" rx="15" fill="#0B7A55"/>
+    <rect x="364" y="630" width="168" height="30" rx="15" fill="#0B7A55"/>
+  </g>
+</svg>

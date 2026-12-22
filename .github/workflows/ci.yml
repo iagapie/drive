@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Linking the tests with debug information takes more memory than some runners have.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  test:
+    name: Test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-amd64, os: ubuntu-22.04 }
+          - { name: linux-arm64, os: ubuntu-22.04-arm }
+          - { name: macos-arm64, os: macos-latest }
+          - { name: windows-amd64, os: windows-latest }
+          - { name: windows-arm64, os: windows-11-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+
+  servers:
+    name: Test against real servers
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: docker compose -f crates/core/tests/servers/compose.yaml up -d --build --wait
+      - run: cargo test --locked -p drive-core -- --include-ignored
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: [test, servers]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu there is, so that the packages run on older systems too.
+          - { name: linux-amd64, os: ubuntu-22.04, formats: "deb,appimage" }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, formats: "deb,appimage" }
+          - { name: macos-arm64, os: macos-latest, formats: "app,dmg" }
+          - { name: windows-amd64, os: windows-latest, formats: "nsis" }
+          - { name: windows-arm64, os: windows-11-arm, formats: "nsis" }
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Optional: the OAuth client that Google Drive connections use by default.
+      DRIVE_GOOGLE_CLIENT_ID: ${{ secrets.DRIVE_GOOGLE_CLIENT_ID }}
+      DRIVE_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVE_GOOGLE_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+
+      - name: Check the version
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "drive").version')
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "The tag is $GITHUB_REF_NAME, but Cargo.toml says $version" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: cargo build --release --locked -p drive
+
+      - name: Install the packagers
+        run: |
+          cargo install cargo-packager --version 0.11.8 --locked
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cargo install cargo-generate-rpm --version 0.21.1 --locked
+          fi
+
+      - name: Package
+        env:
+          # AppImage tools are AppImages themselves, and the runners have no FUSE 2.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          cargo packager --release -p drive --formats ${{ matrix.formats }}
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cargo generate-rpm -p crates/app -o dist/
+          fi
+
+      - name: Add an archive to run without installing
+        if: runner.os != 'Linux'
+        run: |
+          cd dist
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --verify --deep --strict Drive.app
+            ditto -c -k --keepParent Drive.app "Drive_${VERSION}_${{ matrix.name }}.zip"
+          else
+            7z a "Drive_${VERSION}_${{ matrix.name }}.zip" ../target/release/drive.exe
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drive-${{ matrix.name }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+            dist/*.dmg
+            dist/*.exe
+            dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes \
+            ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}

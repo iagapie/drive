@@ -1,0 +1,28 @@
+# The servers tests/contract.rs runs against:
+#   docker compose -f crates/core/tests/servers/compose.yaml up -d --build --wait
+# Only SSH, FTP and S3 ports on this computer; the tunnel tests use the names below.
+name: drive-test
+services:
+  ssh:
+    build: .
+    image: drive-test-server
+    command: /usr/sbin/sshd -D -e
+    ports: ["127.0.0.1:22022:22"]
+  ftp:
+    build: { context: ., args: { FTP: pure-ftpd } }
+    image: drive-test-pure-ftpd
+    cap_add: [SYS_NICE, DAC_READ_SEARCH]
+    command: pure-ftpd -l unix -E -A -Y 1 -p 31000:31009 -c 30 -C 30
+    ports: ["127.0.0.1:22021:21", "127.0.0.1:31000-31009:31000-31009"]
+  vsftpd:
+    build: .
+    image: drive-test-server
+    # Without an init it crashes after a while.
+    init: true
+    command: vsftpd /etc/vsftpd.conf
+    ports: ["127.0.0.1:22121:21", "127.0.0.1:31010-31019:31010-31019"]
+  s3:
+    image: cgr.dev/chainguard/minio:latest
+    command: server /data
+    environment: { MINIO_ROOT_USER: drive, MINIO_ROOT_PASSWORD: drive-test }
+    ports: ["127.0.0.1:22900:9000"]
