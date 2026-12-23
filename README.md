@@ -56,7 +56,10 @@ To build Drive with a client included, set `DRIVE_GOOGLE_CLIENT_ID` and
 
 ## Using it
 
-![A tab split between this computer and a server, with a folder dragged across](docs/screenshot-split.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-split-dark.png">
+  <img alt="A tab split between this computer and a server, with a folder dragged across" src="docs/screenshot-split.png">
+</picture>
 
 - **Views**: icons, list, tree and columns. Click a column title to sort, or use the sort button.
 - **Thumbnails**: the icons view shows PNG, JPEG, WebP, GIF, BMP, TIFF, ICO and SVG images. On

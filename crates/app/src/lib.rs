@@ -28,7 +28,8 @@ use drive_core::{
     watched::Watched,
 };
 use gpui::{
-    App, Bounds, KeyBinding, Menu, MenuItem, WindowBounds, WindowOptions, prelude::*, px, size,
+    App, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, point,
+    prelude::*, px, size,
 };
 use gpui_component::{Root, TitleBar};
 
@@ -108,6 +109,11 @@ fn start(cx: &mut App) -> anyhow::Result<()> {
         window_min_size: Some(size(px(720.), px(440.))),
         // The name of the .desktop file: that is where Linux finds the icon.
         app_id: Some("drive".into()),
+        titlebar: Some(TitlebarOptions {
+            // Centers the 14 px buttons of macOS in the 44 px header.
+            traffic_light_position: Some(point(px(15.), px(15.))),
+            ..TitleBar::title_bar_options()
+        }),
         ..TitleBar::window_options()
     };
     let opened = cx.open_window(options, |window, cx| {

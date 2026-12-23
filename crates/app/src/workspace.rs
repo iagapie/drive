@@ -870,7 +870,6 @@ impl Workspace {
             .iter()
             .map(|p| self.connection_line(p, cx).into_any_element())
             .collect();
-        let none = self.profiles.is_empty();
         div()
             .flex()
             .flex_col()
@@ -913,26 +912,9 @@ impl Workspace {
                     .overflow_y_scrollbar()
                     .child(Self::heading("This computer", cx))
                     .children(places)
-                    .child(Self::heading("Connections", cx))
-                    .children(connections)
-                    .when(none, |b| {
-                        b.child(
-                            div()
-                                .px_3()
-                                .py_2()
-                                .flex()
-                                .flex_col()
-                                .items_start()
-                                .gap_2()
-                                .text_color(p.muted)
-                                .child("Add S3, Google Drive, FTP, SFTP or SSH to browse it here.")
-                                .child(
-                                    ui::button("first", "New connection", Look::Primary, cx)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.edit(None, false, window, cx)
-                                        })),
-                                ),
-                        )
+                    .when(!self.profiles.is_empty(), |b| {
+                        b.child(Self::heading("Connections", cx))
+                            .children(connections)
                     }),
             )
             .child(
